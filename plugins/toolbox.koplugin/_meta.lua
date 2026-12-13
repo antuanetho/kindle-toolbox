@@ -14,5 +14,5 @@ return {
     fullname = _("Toolbox"),
     description = _([[Caja de herramientas: reloj, notas, sistema y lo que venga.]]),
     version = "0.3.0",
-    author = "Toolbox",
+    author = "antuanetho",
 }

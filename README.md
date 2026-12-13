@@ -7,9 +7,12 @@ navaja suiza: reloj, notas, panel del sistema, y lo que venga.
 Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 (Kindle, Kobo, PocketBook, Android…), no solo en el modelo de quien lo escribió.
 
-> **Estado: 0.2.0 — fases 0, 1 y 2.** Tres herramientas locales y la primera
-> con red: un servidor HTTP que sirve las palabras del Vocabulary Builder
-> al celular como tarjetas de repaso.
+> **Estado: 0.3.0 — fases 0 a 2.5.** Tres herramientas locales y la primera
+> con red: un servidor HTTP que sirve tu vocabulario al celular como tarjetas
+> de repaso, con la definición del diccionario de KOReader en el dorso.
+>
+> Probado en un solo modelo (Kindle Basic 2024). Si lo probás en otro lector,
+> contá cómo fue en *Issues*.
 
 ---
 
@@ -24,10 +27,11 @@ Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 
 ## Instalación
 
-### Opción A — desde el zip
+### Opción A — desde el zip (recomendada)
 
-1. Descargá `toolbox-0.1.0.zip` de la sección *Releases* (o generálo con
-   `scripts/build.sh` / `scripts/build.ps1`).
+1. Descargá el último `toolbox-X.Y.Z.zip` de
+   [**Releases**](https://github.com/antuanetho/kindle-toolbox/releases/latest)
+   (o generálo con `scripts/build.sh` / `scripts/build.ps1`).
 2. Descomprimilo dentro de la carpeta `plugins/` de KOReader.
 3. Tiene que quedar así:
 
@@ -44,7 +48,10 @@ koreader/
 
 ### Opción B — desde el código
 
-Copiá la carpeta `plugins/toolbox.koplugin` completa a `koreader/plugins/`.
+```sh
+git clone https://github.com/antuanetho/kindle-toolbox.git
+cp -r kindle-toolbox/plugins/toolbox.koplugin /ruta/a/koreader/plugins/
+```
 
 En un Kindle la ruta es `/mnt/us/koreader/plugins/`.
 
@@ -239,6 +246,22 @@ Genera `dist/toolbox-<versión>.zip`.
 
 La regla de siempre: **la API ya está definida en [`docs/API.md`](docs/API.md)**.
 Cualquier cliente (app, web, script) se escribe contra eso.
+
+---
+
+## Contribuir
+
+Es un proyecto chico y las contribuciones son bienvenidas, sobre todo
+**reportes de otros dispositivos**: hasta ahora solo se probó en un Kindle.
+
+- **Código y textos en español** por ahora. La traducción al inglés es una
+  tarea abierta y bienvenida.
+- Antes de mandar un pull request, corré `luacheck plugins/` (necesita
+  `luarocks install luacheck`): es exactamente lo que valida la CI.
+- Si algo no anda, abrí un *issue* con: modelo de lector, versión de KOReader,
+  qué herramienta falló y las últimas líneas de `koreader.log`.
+
+No hay formulario ni ceremonia. Un issue con "en mi Kobo pasa esto" ya sirve.
 
 ---
 

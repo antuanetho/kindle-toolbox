@@ -16,7 +16,6 @@ Decisiones:
 local Device = require("device")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
-local Red = require("toolbox.red")
 local _ = require("gettext")
 
 local Servidor = {}
