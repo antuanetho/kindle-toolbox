@@ -45,16 +45,17 @@ local function urlDecode(texto)
     end))
 end
 
+-- Constructor al estilo de KOReader: Servidor:new{ puerto = ..., pin = ... }
 function Servidor:new(opciones)
     local o = opciones or {}
-    local self = setmetatable({}, Servidor)
-    self.puerto = o.puerto or 8899
-    self.pin = o.pin or "000000"
-    self.rutas = o.rutas or {}
-    self.raizWeb = o.raizWeb
-    self.ip = nil
-    self.activa = false
-    return self
+    local instancia = setmetatable({}, Servidor)
+    instancia.puerto = o.puerto or 8899
+    instancia.pin = o.pin or "000000"
+    instancia.rutas = o.rutas or {}
+    instancia.raizWeb = o.raizWeb
+    instancia.ip = nil
+    instancia.activa = false
+    return instancia
 end
 
 function Servidor:url()
