@@ -63,7 +63,7 @@ Si no aparece, revisá `/mnt/us/koreader/crash.log` y `koreader.log`.
 | **Reloj** | Hora gigante a pantalla completa | Widget propio, refresco e-ink controlado |
 | **Notas** | Crear, leer y borrar notas `.txt` | Listas, entrada de texto, persistencia |
 | **Sistema** | Modelo, pantalla, batería, disco, memoria, IP | Shell en subproceso sin congelar la UI |
-| **Flashcards** | Sirve tu vocabulario al celular por HTTP | Servidor sin bloquear, SQLite, API JSON |
+| **Flashcards** | Sirve tu vocabulario al celular, con definiciones | Servidor sin bloquear, SQLite, `sdcv`, API JSON |
 
 Más **Acerca de Toolbox**, que muestra versión, rutas y qué hardware detecta.
 
@@ -83,6 +83,12 @@ Esta es la herramienta que justifica todo lo demás.
 
 Las palabras salen del plugin **Vocabulary Builder** de KOReader: son las
 que guardaste al buscar en el diccionario. No hay que exportar nada.
+
+La **definición** la saca del diccionario del propio KOReader: al dar vuelta
+una tarjeta, el Kindle consulta con el mismo binario `sdcv` que usa el lector
+al tocar una palabra, así que ves exactamente lo mismo que en el libro. La
+primera consulta de cada palabra tarda un instante (se nota en el Kindle, no
+en el celular); después queda cacheada en `toolbox/definiciones.json`.
 
 **Qué NO hace (todavía):** no escribe en la base de KOReader. El progreso de
 estas rondas se guarda en `toolbox/progreso.json`, aparte, a propósito: la
@@ -209,7 +215,10 @@ Genera `dist/toolbox-<versión>.zip`.
 - **El reloj se apaga si el dispositivo se suspende.** Igual que arriba.
 - **Las notas son de una línea.** `InputDialog` en KOReader es de una línea;
   un editor multilínea propio es trabajo aparte.
-- **Sin definiciones en las tarjetas.** El Vocabulary Builder no las guarda.
+- **La primera consulta de una palabra frena el Kindle un instante.** Es el
+  binario `sdcv` trabajando; el celular no lo nota porque espera la respuesta.
+  Después queda en caché y es instantáneo. Si una palabra no aparece, revisá
+  que tengas diccionarios instalados en KOReader (`data/dict`).
 - **Probado en un solo modelo** (Kindle Basic 2024, 11.ª gen). Las APIs son
   las abstractas de KOReader, pero falta confirmación en el resto.
 - **Comandos de shell**: si un modelo no trae `free` o `ifconfig`, esa fila
@@ -222,9 +231,10 @@ Genera `dist/toolbox-<versión>.zip`.
 - **0.1.0** — Fase 0 + 1: esqueleto instalable, reloj, notas, sistema. ✅
 - **0.2.0** — Fase 2: servidor HTTP bajo demanda, PIN, API JSON y
   **Flashcards** con el vocabulario de KOReader. ✅
-- **0.3.0** — Fase 2.5: escribir el repaso de vuelta en la base del
-  Vocabulary Builder (mismo algoritmo de intervalos que usa KOReader),
-  y más herramientas sobre la misma API.
+- **0.3.0** — Fase 2.5: definiciones del diccionario vía `sdcv`, con caché,
+  y tarjetas que se dan vuelta con significado. ✅
+- **0.4.0** — Escribir el repaso de vuelta en la base del Vocabulary Builder
+  (mismo algoritmo de intervalos que usa KOReader).
 - **1.0.0** — Fase 3: app Android en Kotlin como cliente de esta API.
 
 La regla de siempre: **la API ya está definida en [`docs/API.md`](docs/API.md)**.

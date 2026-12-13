@@ -144,7 +144,18 @@
   }
   .pista { font-size: 0.85rem; color: var(--tenue); }
 
-  .contexto { font-size: 1.15rem; line-height: 1.55; color: var(--tinta); }
+  .definicion {
+    font-size: 1.02rem;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    width: 100%;
+  }
+  .definicion.cargando { color: var(--tenue); font-style: italic; }
+
+  .separador { height: 1px; background: var(--linea); width: 100%; margin: 2px 0; }
+
+  .contexto { font-size: 0.95rem; line-height: 1.5; color: var(--tenue); font-style: italic; width: 100%; }
   .contexto em { color: var(--acento); font-style: normal; font-weight: 600; }
 
   .meta {
@@ -215,10 +226,12 @@
           <div class="pista">tocá para dar vuelta</div>
         </div>
         <div class="cara dorso">
+          <div class="definicion" id="definicion"></div>
+          <div class="separador"></div>
           <div class="contexto" id="contexto"></div>
           <div class="meta">
             <span id="libro"></span>
-            <span id="stats"></span>
+            <span id="fuente"></span>
           </div>
         </div>
       </div>
@@ -303,6 +316,15 @@
 
   function recortar(texto, maximo) {
     texto = (texto || "").trim().replace(/\s+/g, " ");
+    if (texto.length <= maximo) {
+      return texto;
+    }
+    return texto.slice(0, maximo - 1).trim() + "…";
+  }
+
+  // Como recortar, pero respetando los saltos de línea (definiciones).
+  function limitar(texto, maximo) {
+    texto = (texto || "").replace(/\r/g, "").replace(/[ \t]+/g, " ").trim();
     if (texto.length <= maximo) {
       return texto;
     }
@@ -398,17 +420,73 @@
 
     $("palabra").textContent = carta.palabra || "—";
     $("contexto").textContent = contexto(carta) || "Sin contexto guardado.";
-    $("libro").textContent = carta.libro ? recortar(carta.libro, 42) : "Sin libro";
-    $("stats").textContent = "repasos " + (carta.repasos || 0) + " · racha " + (carta.racha || 0);
+    $("libro").textContent = carta.libro ? recortar(carta.libro, 40) : "";
+    pintarDefinicion(carta);
 
     $("contador").textContent = (estado.indice + 1) + " / " + total;
     $("barra").style.width = (estado.indice / total * 100) + "%";
+  }
+
+  function pintarDefinicion(carta) {
+    var caja = $("definicion");
+    if (!carta) { return; }
+
+    if (carta.definicion) {
+      caja.textContent = limitar(carta.definicion, 1600);
+      caja.classList.remove("cargando");
+      $("fuente").textContent = carta.diccionario || "";
+    } else if (carta.sin_resultado) {
+      caja.textContent = "Sin coincidencia en el diccionario.";
+      caja.classList.add("cargando");
+      $("fuente").textContent = "";
+    } else {
+      caja.textContent = "Buscando definición…";
+      caja.classList.add("cargando");
+      $("fuente").textContent = "repasos " + (carta.repasos || 0);
+    }
+  }
+
+  function pedirDefinicion(carta) {
+    if (!carta || carta.definicion || carta.sin_resultado || carta._pidiendo) {
+      return;
+    }
+    carta._pidiendo = true;
+
+    api("/api/definir?palabra=" + encodeURIComponent(carta.palabra))
+      .then(function (datos) {
+        carta._pidiendo = false;
+        if (datos && datos.definicion) {
+          carta.definicion = datos.definicion;
+          carta.diccionario = datos.diccionario;
+          carta.otras = datos.otras;
+        } else {
+          carta.sin_resultado = true;
+        }
+        if (estado.cartas[estado.indice] === carta && estado.volteada) {
+          pintarDefinicion(carta);
+        }
+      })
+      .catch(function (err) {
+        carta._pidiendo = false;
+        if (estado.cartas[estado.indice] === carta && estado.volteada) {
+          $("definicion").textContent = (err && err.message === "HTTP 503")
+            ? "No hay diccionarios instalados en el Kindle."
+            : "No se pudo consultar el diccionario.";
+          $("definicion").classList.add("cargando");
+        }
+      });
   }
 
   function voltear() {
     estado.volteada = !estado.volteada;
     $("tarjeta").classList.toggle("volteada", estado.volteada);
     $("acciones").classList.toggle("oculto", !estado.volteada);
+
+    if (estado.volteada) {
+      var carta = estado.cartas[estado.indice];
+      pintarDefinicion(carta);
+      pedirDefinicion(carta);
+    }
   }
 
   function responder(sabia) {

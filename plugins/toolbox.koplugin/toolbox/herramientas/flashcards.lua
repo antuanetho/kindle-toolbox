@@ -19,6 +19,7 @@ local QRMessage = require("ui/widget/qrmessage")
 local UIManager = require("ui/uimanager")
 local json = require("json")
 local Almacen = require("toolbox.almacen")
+local Diccionario = require("toolbox.diccionario")
 local Red = require("toolbox.red")
 local Servidor = require("toolbox.servidor")
 local UI = require("toolbox.ui")
@@ -75,9 +76,53 @@ local function construirRutas(ctx)
             local palabras = Vocabulario.listar{
                 soloPendientes = pedido.parametros.modo == "pendientes",
             }
+
+            -- Adjuntamos solo lo que ya está en caché. Nunca disparamos sdcv
+            -- desde acá: bloquearía la interfaz por cada palabra del mazo.
+            for _, carta in ipairs(palabras) do
+                local guardada = Diccionario.definicionCacheada(carta.palabra)
+                if guardada then
+                    if guardada.definicion then
+                        carta.definicion = guardada.definicion
+                        carta.diccionario = guardada.diccionario
+                        carta.otras = guardada.otras
+                    elseif guardada.sin_resultado then
+                        carta.sin_resultado = true
+                    end
+                end
+            end
+
             return 200, "json", json.encode({
                 total = #palabras,
                 palabras = palabras,
+            })
+        end,
+
+        ["GET /api/definir"] = function(pedido)
+            local palabra = pedido.parametros.palabra
+
+            if not palabra or palabra == "" then
+                return 400, "json", '{"error":"Falta el parámetro palabra"}'
+            end
+
+            if not Diccionario.disponible() then
+                return 503, "json", '{"error":"No hay diccionarios instalados"}'
+            end
+
+            local resultado = Diccionario.buscar(palabra)
+
+            if not resultado or resultado.sin_resultado then
+                return 200, "json", json.encode({
+                    palabra = palabra,
+                    sin_resultado = true,
+                })
+            end
+
+            return 200, "json", json.encode({
+                palabra = palabra,
+                definicion = resultado.definicion,
+                diccionario = resultado.diccionario,
+                otras = resultado.otras,
             })
         end,
 
@@ -129,8 +174,13 @@ local function mostrarPanel(ctx)
             { _("Abrí esta dirección"), url },
             { _("PIN"), ctx.servidor.pin },
             { _("Palabras guardadas"), tostring(Vocabulario.contar()) },
+            { _("Diccionario"), Diccionario.disponible() and _("disponible") or _("no instalado") },
             { _("Código QR"), _("tocar para ampliar"), callback = function()
                 mostrarQR(url)
+            end },
+            { _("Vaciar caché de definiciones"), _("tocar"), callback = function()
+                Diccionario.vaciarCache()
+                UI.aviso(_("Caché vaciada"))
             end },
             { _("Detener servidor"), _("tocar"), callback = function()
                 UIManager:close(panel)

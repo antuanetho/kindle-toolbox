@@ -13,6 +13,6 @@ local _ = require("gettext")
 return {
     fullname = _("Toolbox"),
     description = _([[Caja de herramientas: reloj, notas, sistema y lo que venga.]]),
-    version = "0.2.0",
+    version = "0.3.0",
     author = "Toolbox",
 }

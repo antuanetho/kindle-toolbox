@@ -4,6 +4,33 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.3.0] - 2026-12-13
+
+Fase 2.5: definiciones del diccionario.
+
+### Agregado
+
+- **Definiciones automáticas**: al dar vuelta una tarjeta, el Kindle busca la
+  palabra con el mismo binario `sdcv` que usa KOReader, así que la definición
+  es idéntica a la que ves al tocar una palabra en el lector.
+- **`toolbox/diccionario.lua`**: envoltorio de `sdcv` con `--json-output`,
+  conversión de HTML a texto plano y caché en `toolbox/definiciones.json`.
+- **`GET /api/definir?palabra=...`**: endpoint nuevo de la API, documentado
+  en [`docs/API.md`](docs/API.md). Devuelve `503` si no hay diccionarios.
+- **`/api/mazo` adjunta definiciones cacheadas** sin lanzar `sdcv` nunca:
+  buscar es caro y bloquearía la interfaz.
+- La app web muestra la definición y el nombre del diccionario en el dorso,
+  y pide la definición de a una tarjeta al darla vuelta.
+- **Vaciar caché de definiciones** desde el panel del Kindle.
+
+### Notas
+
+- La primera consulta de cada palabra bloquea la interfaz del Kindle entre
+  100 ms y 2 s. Se mitiga con caché y pidiendo de a una.
+- Los fallos también se cachean, para no reintentar en cada vuelta.
+- La búsqueda exacta va primero; si falla, un único intento aproximado
+  (plurales, conjugaciones).
+
 ## [0.2.0] - 2026-12-13
 
 Fase 2: transporte. Primera herramienta con red.

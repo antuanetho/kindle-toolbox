@@ -88,13 +88,57 @@ Campos:
 - `repasos` — cuántas veces se repasó (`review_count`).
 - `racha` — racha de aciertos (`streak_count`).
 
+Si la definición de esa palabra ya está en la caché del Kindle, la tarjeta
+trae además:
+
+- `definicion` — texto plano.
+- `diccionario` — nombre del diccionario que la aportó.
+- `otras` — cuántos otros diccionarios también la tienen.
+- `sin_resultado` — `true` si ya se buscó y no se encontró.
+
+> **Importante:** `/api/mazo` **nunca** busca en el diccionario. Solo adjunta
+> lo que ya está cacheado. Buscar es caro (lanza el binario `sdcv`) y hacerlo
+> acá congelaría la interfaz del Kindle por cada palabra del mazo.
+
 > **Ojo con las listas vacías.** El codificador JSON de Lua escribe una tabla
 > vacía como `{}`, no como `[]`. En el cliente hay que hacer
 > `Array.isArray(x) ? x : []`.
 
-> **No hay definición.** El Vocabulary Builder de KOReader guarda la palabra
-> y el contexto, no el significado del diccionario. El dorso de la tarjeta
-> muestra contexto, libro y estadísticas.
+---
+
+## GET /api/definir?palabra=...
+
+Busca una palabra en los diccionarios instalados del Kindle y la cachea.
+Se llama **al dar vuelta cada tarjeta**, no antes.
+
+```json
+{
+  "palabra": "serendipity",
+  "definicion": "n. The occurrence of events by chance in a happy way.\n...",
+  "diccionario": "Oxford Advanced Learner's Dictionary",
+  "otras": 2
+}
+```
+
+Si no hay coincidencia:
+
+```json
+{ "palabra": "serendipitys", "sin_resultado": true }
+```
+
+Si el Kindle no tiene diccionarios instalados: `503`.
+
+Detalles:
+
+- Primero intenta coincidencia exacta (`--exact-search`). Si falla, hace un
+  único intento aproximado (plurales, conjugaciones).
+- El resultado se guarda en `toolbox/definiciones.json`. La segunda consulta
+  de la misma palabra es instantánea.
+- Los fallos también se cachean, para no reintentar en cada vuelta.
+- La definición llega como texto plano: el HTML de algunos diccionarios se
+  convierte en saltos de línea y se le quitan las etiquetas.
+- La búsqueda bloquea el hilo principal del Kindle mientras corre `sdcv`
+  (100 ms a 2 s). Por eso se pide de a una tarjeta y se cachea.
 
 ---
 
@@ -143,6 +187,7 @@ Errores:
 | `401` | PIN faltante o incorrecto |
 | `404` | Ruta inexistente |
 | `500` | Error interno (queda en `koreader.log`) |
+| `503` | Funcionalidad no disponible (sin diccionarios) |
 
 ---
 
