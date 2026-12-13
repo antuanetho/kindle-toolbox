@@ -1,0 +1,175 @@
+package com.antuanetho.toolbox
+
+import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+/**
+ * Cliente de la API de Toolbox (docs/API.md).
+ *
+ * HTTP plano, sin librerías: `HttpURLConnection` y `org.json`, los dos que ya
+ * vienen en Android. El servidor del Kindle cierra la conexión en cada
+ * respuesta (`Connection: close`), así que no hay keep-alive que cuidar.
+ */
+
+sealed class ErrorRed(mensaje: String, causa: Throwable? = null) : Exception(mensaje, causa) {
+    /** El Kindle rechazó el PIN. */
+    object Pin : ErrorRed("PIN incorrecto")
+
+    /** 503: no hay diccionarios instalados en el lector. */
+    object SinDiccionarios : ErrorRed("HTTP 503")
+
+    class Codigo(val codigo: Int) : ErrorRed("HTTP $codigo")
+
+    class Conexion(causa: Throwable) : ErrorRed("No se pudo conectar con el Kindle", causa)
+
+    class Datos(causa: Throwable? = null) : ErrorRed("Respuesta inesperada del Kindle", causa)
+}
+
+/**
+ * Dirección del Kindle, ya normalizada.
+ *
+ * Se acepta lo que el panel del lector muestra tal cual:
+ * `http://192.168.1.20:8899/?pin=123456`. Se descarta el esquema, la barra
+ * final y la consulta; si venía un PIN de 6 dígitos se devuelve aparte para
+ * no hacerlo escribir dos veces.
+ */
+data class Direccion(val host: String, val puerto: Int, val pin: String?) {
+    val texto: String get() = "$host:$puerto"
+    val base: String get() = "http://$host:$puerto"
+}
+
+private val HOST_VALIDO = Regex("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
+private val PIN_EN_URL = Regex("[?&]pin=(\\d{6})")
+
+fun pinDeUrl(entrada: String): String? = PIN_EN_URL.find(entrada)?.groupValues?.get(1)
+
+fun normalizarDireccion(entrada: String): Direccion? {
+    var texto = entrada.trim()
+    if (texto.isEmpty()) {
+        return null
+    }
+
+    val pin = pinDeUrl(texto)
+
+    texto = texto
+        .removePrefix("http://")
+        .removePrefix("https://")
+        .substringBefore('?')
+        .substringBefore('#')
+        .trimEnd('/')
+
+    // Credenciales embebidas (usuario:clave@host) no tienen sentido acá.
+    texto = texto.substringAfterLast('@')
+
+    val partes = texto.split(':')
+    if (partes.size > 2) {
+        return null
+    }
+
+    val host = partes[0]
+    if (!HOST_VALIDO.matches(host)) {
+        return null
+    }
+
+    val puerto = if (partes.size == 2) {
+        partes[1].toIntOrNull() ?: return null
+    } else {
+        8899
+    }
+
+    if (puerto !in 1..65535) {
+        return null
+    }
+
+    return Direccion(host, puerto, pin)
+}
+
+class Red {
+
+    var base: String? = null
+
+    fun mazo(pin: String, soloPendientes: Boolean): Mazo {
+        val ruta = if (soloPendientes) "/api/mazo?modo=pendientes" else "/api/mazo"
+        return Mazo.desde(pedir(ruta, pin) ?: throw ErrorRed.Datos())
+    }
+
+    fun definir(pin: String, palabra: String): Definicion {
+        val consulta = URLEncoder.encode(palabra, "UTF-8")
+        return Definicion.desde(pedir("/api/definir?palabra=$consulta", pin) ?: throw ErrorRed.Datos())
+    }
+
+    fun progreso(pin: String, palabra: String, sabia: Boolean): ResultadoProgreso {
+        val cuerpo = JSONObject()
+            .put("palabra", palabra)
+            .put("sabia", sabia)
+            .toString()
+
+        val json = pedir("/api/progreso", pin, metodo = "POST", cuerpo = cuerpo)
+            ?: throw ErrorRed.Datos()
+        return ResultadoProgreso.desde(json)
+    }
+
+    private fun pedir(
+        ruta: String,
+        pin: String,
+        metodo: String = "GET",
+        cuerpo: String? = null,
+    ): JSONObject? {
+        val raiz = base ?: throw ErrorRed.Conexion(IllegalStateException("sin dirección"))
+
+        val conexion = try {
+            URL(raiz + ruta).openConnection() as HttpURLConnection
+        } catch (e: IOException) {
+            throw ErrorRed.Conexion(e)
+        }
+
+        try {
+            conexion.requestMethod = metodo
+            conexion.connectTimeout = 6_000
+            // Una definición puede tardar (sdcv corre en el Kindle). El resto
+            // de los pedidos son instantáneos.
+            conexion.readTimeout = 25_000
+            conexion.useCaches = false
+            conexion.setRequestProperty("X-Pin", pin)
+            conexion.setRequestProperty("Accept", "application/json")
+
+            if (cuerpo != null) {
+                conexion.doOutput = true
+                conexion.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                conexion.outputStream.use { salida ->
+                    salida.write(cuerpo.toByteArray(Charsets.UTF_8))
+                }
+            }
+
+            val codigo = conexion.responseCode
+            val flujo = if (codigo in 200..299) conexion.inputStream else conexion.errorStream
+            val textoRespuesta = flujo?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+
+            when (codigo) {
+                401 -> throw ErrorRed.Pin
+                503 -> throw ErrorRed.SinDiccionarios
+            }
+            if (codigo !in 200..299) {
+                throw ErrorRed.Codigo(codigo)
+            }
+            if (textoRespuesta.isBlank()) {
+                return null
+            }
+
+            return try {
+                JSONObject(textoRespuesta)
+            } catch (e: Exception) {
+                throw ErrorRed.Datos(e)
+            }
+        } catch (e: ErrorRed) {
+            throw e
+        } catch (e: IOException) {
+            throw ErrorRed.Conexion(e)
+        } finally {
+            conexion.disconnect()
+        }
+    }
+}

@@ -7,10 +7,11 @@ navaja suiza: reloj, notas, panel del sistema, y lo que venga.
 Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 (Kindle, Kobo, PocketBook, Android…), no solo en el modelo de quien lo escribió.
 
-> **Estado: 0.4.0 — fases 0 a 2.6.** Tres herramientas locales y la primera
+> **Estado: plugin 0.4.0 + app 0.5.0.** Tres herramientas locales y la primera
 > con red: un servidor HTTP que sirve tu vocabulario al celular como tarjetas
 > de repaso, con la definición del diccionario en el dorso y el resultado del
-> repaso escrito de vuelta en la base de KOReader.
+> repaso escrito de vuelta en la base de KOReader. La app Android hace lo mismo
+> sin navegador, contra la misma API.
 >
 > Probado en un solo modelo (Kindle Basic 2024). Si lo probás en otro lector,
 > contá cómo fue en *Issues*.
@@ -23,6 +24,8 @@ Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
   En Kindle eso implica jailbreak + KUAL, pero eso es requisito de KOReader,
   no de este plugin: si KOReader corre, el plugin corre.
 - Nada más. Es Lua puro, sin binarios compilados.
+- Para la app: un teléfono **Android 8.0 (API 26) o superior**. No hace falta
+  Android Studio para usarla, solo para compilarla.
 
 ---
 
@@ -139,8 +142,100 @@ cp toolbox/respaldos/vocabulary_builder-2026-12-13-193000.sqlite3 vocabulary_bui
 El progreso propio (lo que Toolbox registró por su cuenta) queda en
 `toolbox/progreso.json`, aparte, como registro de auditoría.
 
-La API está documentada en [`docs/API.md`](docs/API.md) y es la que va a
-consumir la app Android cuando llegue.
+La API está documentada en [`docs/API.md`](docs/API.md). La consumen la web y
+la app Android.
+
+---
+
+## La app Android
+
+La web funciona en cualquier celular con navegador. La app nativa hace
+exactamente lo mismo —elegir mazo, dar vuelta, leer la definición, responder—
+sin navegador, con el mismo diseño y el mismo comportamiento.
+
+### Instalar
+
+1. Descargá `toolbox-app-0.5.0.apk` desde
+   [**Releases**](https://github.com/antuanetho/kindle-toolbox/releases).
+2. Abrila en el teléfono y aceptá instalar desde esa fuente.
+3. O por USB, con `adb`:
+
+   ```sh
+   adb install toolbox-app-0.5.0.apk
+   ```
+
+El APK es de **depuración**, firmado con la clave de depuración de Android:
+sirve para instalar y usar, no para publicar en Google Play. Si más adelante
+firmás un release con una clave propia, Android va a pedir desinstalar esta
+versión primero.
+
+### Primer uso
+
+1. En el Kindle: **Herramientas → Toolbox → Flashcards**.
+2. En la app, escribí la dirección y el PIN que muestra esa pantalla:
+   - Dirección: `192.168.1.42:8899`
+   - PIN: los 6 dígitos
+3. También podés pegar la dirección completa
+   (`http://192.168.1.42:8899/?pin=482913`): la app separa el PIN sola.
+4. La dirección y el PIN quedan guardados; la próxima vez entra directo.
+
+**Cambiar de Kindle** pide el PIN de nuevo. Si el lector reinicia el servidor,
+el PIN cambia: la app te lo vuelve a pedir en el primer pedido.
+
+### Qué hace igual que la web
+
+- Mezcla el mazo en cada ronda.
+- Filtro **Solo las que tocan hoy**.
+- La definición se pide **al dar vuelta** cada tarjeta, nunca antes.
+- Las respuestas se mandan sin bloquear: se pasa a la siguiente tarjeta al
+  instante y, si alguna no llegó al Vocabulary Builder, al final se avisa
+  cuántas fueron.
+- El botón **atrás** durante una ronda vuelve al inicio.
+
+La única diferencia es la dirección: el navegador la saca de la URL y una app
+nativa no tiene de dónde sacarla.
+
+### Compilar
+
+Requiere JDK 17 o superior y el SDK de Android con la plataforma **37.1**. El
+wrapper de Gradle está incluido, así que no hace falta instalar Gradle.
+
+```sh
+cd android
+./gradlew :app:assembleDebug        # Windows: .\gradlew.bat
+./gradlew :app:testDebugUnitTest    # 15 pruebas de direcciones y JSON
+./gradlew :app:lintDebug
+```
+
+El APK queda en `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+`android/local.properties` (con `sdk.dir`) no se versiona: lo genera Android
+Studio al abrir el proyecto, o lo escribís a mano. Si no tenés Android Studio,
+el SDK se puede bajar con las *command-line tools* de Google y apuntar
+`ANDROID_HOME` a esa carpeta.
+
+Detalles que no se ven a simple vista:
+
+- **Compose + Material 3**, sin OkHttp ni librerías de JSON: `HttpURLConnection`
+  y `org.json`, los dos que ya trae Android.
+- El PIN viaja en el header `X-Pin`, no en la URL.
+- El giro de la tarjeta es un `graphicsLayer` con `rotationY`; a los 90° se
+  cambia de cara, cuando está de canto.
+- El tema claro y los colores son los mismos de `toolbox/web/index.html`.
+
+### Firma
+
+`./gradlew :app:assembleRelease` genera un APK **sin firmar**. Para firmarlo:
+
+```sh
+keytool -genkeypair -keystore toolbox.jks -alias toolbox \
+        -keyalg RSA -keysize 2048 -validity 10000
+apksigner sign --ks toolbox.jks --out toolbox-app-0.5.0.apk \
+        android/app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+Guardá `toolbox.jks` fuera del repositorio y no lo pierdas: sin esa clave no
+se pueden publicar actualizaciones (Android rechaza una firma distinta).
 
 ---
 
@@ -268,6 +363,9 @@ Genera `dist/toolbox-<versión>.zip`.
   respaldo previo, verificación de esquema y bloqueo del caso concurrente,
   pero **todavía no se probó en un dispositivo real**: tratala como beta y,
   si algo sale mal, restaurá el respaldo de `toolbox/respaldos/`.
+- **La app Android tampoco se probó en un teléfono real.** Compila, pasan sus
+  15 pruebas y lint queda limpio, pero el primer arranque en hardware está
+  pendiente de confirmación. Si falla, un `adb logcat` alcanza para ubicarlo.
 - **Probado en un solo modelo** (Kindle Basic 2024, 11.ª gen). Las APIs son
   las abstractas de KOReader, pero falta confirmación en el resto.
 - **Comandos de shell**: si un modelo no trae `free` o `ifconfig`, esa fila
@@ -284,7 +382,9 @@ Genera `dist/toolbox-<versión>.zip`.
   y tarjetas que se dan vuelta con significado. ✅
 - **0.4.0** — Fase 2.6: el repaso se escribe de vuelta en la base del
   Vocabulary Builder, con respaldo previo. ✅
-- **1.0.0** — Fase 3: app Android en Kotlin como cliente de esta API.
+- **0.5.0** — Fase 3: app Android en Kotlin, cliente de la misma API. ✅ (beta)
+- **1.0.0** — Fase 4: probar todo en hardware real, firma propia, traducción
+  al inglés y lo que falte.
 
 La regla de siempre: **la API ya está definida en [`docs/API.md`](docs/API.md)**.
 Cualquier cliente (app, web, script) se escribe contra eso.
@@ -300,6 +400,8 @@ Es un proyecto chico y las contribuciones son bienvenidas, sobre todo
   tarea abierta y bienvenida.
 - Antes de mandar un pull request, corré `luacheck plugins/` (necesita
   `luarocks install luacheck`): es exactamente lo que valida la CI.
+- Si tocaste la app, corré `cd android && ./gradlew :app:testDebugUnitTest
+  :app:lintDebug`.
 - Si algo no anda, abrí un *issue* con: modelo de lector, versión de KOReader,
   qué herramienta falló y las últimas líneas de `koreader.log`.
 

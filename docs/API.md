@@ -1,8 +1,8 @@
 # API de Toolbox
 
 Todo lo que hace la app del celular pasa por acá. Es HTTP/1.1 plano, JSON,
-sin dependencias. La app Android (fase 3) tiene que consumir **esta** API,
-no inventar otra.
+sin dependencias. La app web y la app Android consumen **esta** API: ninguna
+inventa endpoints propios.
 
 ```
 http://<ip-del-kindle>:8899

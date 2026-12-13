@@ -6,7 +6,7 @@ palabras guardadas por el Vocabulary Builder de KOReader, para repasarlas
 desde el navegador del celular.
 
 El celular no habla con KOReader: habla con una API HTTP mínima, documentada
-en docs/API.md. La app Android (fase 3) va a consumir esa misma API.
+en docs/API.md. La app web y la app Android consumen esa misma API.
 
 Solo lectura sobre la base de vocabulario. El progreso de repaso se guarda
 en un JSON propio, aparte.

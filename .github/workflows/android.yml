@@ -1,0 +1,44 @@
+name: Android
+
+on:
+  push:
+    branches: ["**"]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: SDK de Android
+        uses: android-actions/setup-android@v3
+
+      # La app compila contra la API 37.1 (la exige Compose 1.13) y usa las
+      # build-tools 36.0.0, que son las que fija AGP 9.5.3.
+      - name: Instalar plataforma y build-tools
+        run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
+
+      - name: Caché de Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Lo mismo que corre el README antes de un pull request: pruebas de la
+      # lógica pura, lint y un ensamblado real del APK de depuración.
+      - name: Pruebas, lint y APK
+        run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Solo el fondo se usa desde XML (tema y fondo del icono). Los demás
+         colores viven en UI.kt, donde los usa Compose. -->
+    <color name="fondo">#F6F6F4</color>
+</resources>

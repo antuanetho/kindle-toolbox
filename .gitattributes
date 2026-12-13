@@ -3,3 +3,7 @@
 
 # Los .lua se versionan tal cual
 *.lua text eol=lf
+
+# El wrapper de Gradle: el script de Unix necesita LF sí o sí.
+gradlew text eol=lf
+*.bat text eol=crlf

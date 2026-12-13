@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- El Kindle habla HTTP plano en la red local (no tiene TLS: es un lector
+     con un servidor de 400 líneas). Solo se permite tráfico sin cifrar; no
+     se relaja nada más. Por eso el aviso de lint está silenciado: es una
+     decisión, no un descuido. -->
+<network-security-config xmlns:tools="http://schemas.android.com/tools">
+    <base-config
+        cleartextTrafficPermitted="true"
+        tools:ignore="InsecureBaseConfiguration" />
+</network-security-config>

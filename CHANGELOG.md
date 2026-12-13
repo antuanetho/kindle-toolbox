@@ -4,6 +4,44 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.5.0] - 2026-12-13
+
+Fase 3: la app Android.
+
+La web ya funcionaba en cualquier celular con navegador. La app nativa hace
+exactamente lo mismo —elegir mazo, dar vuelta, leer la definición, responder—
+contra la misma API, sin navegador y con el mismo diseño.
+
+El plugin no cambia en esta versión: sigue en 0.4.0. Lo nuevo es
+`android/`, un proyecto Gradle aparte que compila un APK.
+
+### Agregado
+
+- **App Android en Kotlin** (`android/`), paquete `com.antuanetho.toolbox`,
+  Android 8.0 (API 26) o superior, Compose + Material 3.
+- **Mismo flujo que la web**: PIN → inicio con el total y el filtro *Solo las
+  que tocan hoy* → repaso con tarjeta que gira, definición al dorso y botones
+  *No la sabía / La sabía* → resumen de la ronda.
+- **Definición pedida al dar vuelta**, nunca antes, y respuestas enviadas sin
+  bloquear el repaso. Al final se avisa cuántas no llegaron al Vocabulary
+  Builder.
+- **Dirección del Kindle** en la propia app (IP:puerto). Acepta pegar la URL
+  completa del panel (`http://IP:8899/?pin=123456`) y separa el PIN sola.
+- **PIN en el header `X-Pin`**, nunca en la URL, y guardado local sin respaldo
+  en la nube (`allowBackup="false"`).
+- **15 pruebas unitarias** de normalización de direcciones y de lectura del
+  JSON de la API, más `lintDebug` sin avisos.
+- Wrapper de Gradle incluido: no hace falta instalar Gradle para compilar.
+
+### Notas
+
+- Se publica un **APK de depuración** firmado con la clave de depuración. Sirve
+  para instalar y usar; no para Google Play. La firma propia queda para 1.0.0.
+- **No se probó en un teléfono real todavía.** Compila, pasan las 15 pruebas y
+  lint está limpio, pero falta el primer arranque en hardware.
+- HTTP plano en la red local, igual que la web: no hay TLS en el servidor del
+  Kindle.
+
 ## [0.4.0] - 2026-12-13
 
 Fase 2.6: el repaso vuelve al Kindle.
