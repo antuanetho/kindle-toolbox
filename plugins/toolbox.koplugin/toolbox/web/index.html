@@ -252,6 +252,7 @@
       <div class="cifra"><strong id="fin-falladas">0</strong><span>a repasar</span></div>
     </div>
     <p id="fin-mensaje"></p>
+    <p id="fin-aviso" class="error oculto"></p>
     <button id="btn-otra">Otra ronda</button>
     <button id="btn-inicio" class="secundario">Volver</button>
     <div class="crecer"></div>
@@ -270,6 +271,7 @@
     indice: 0,
     sabidas: 0,
     falladas: 0,
+    sinKindle: 0,
     volteada: false
   };
 
@@ -397,6 +399,7 @@
       estado.indice = 0;
       estado.sabidas = 0;
       estado.falladas = 0;
+      estado.sinKindle = 0;
       $("btn-empezar").textContent = "Empezar";
       $("btn-empezar").disabled = false;
       pantalla("repaso");
@@ -500,7 +503,19 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ palabra: carta.palabra, sabia: !!sabia })
-    }).catch(function () {});
+    }).then(function (respuesta) {
+      return respuesta.json();
+    }).then(function (datos) {
+      // `kindle: false` = la respuesta quedó en Toolbox pero no llegó al
+      // Vocabulary Builder. No es un error de red, y conviene que se vea.
+      if (datos && datos.kindle === false) {
+        estado.sinKindle++;
+        actualizarAviso();
+      }
+    }).catch(function () {
+      estado.sinKindle++;
+      actualizarAviso();
+    });
 
     estado.indice++;
     if (estado.indice >= estado.cartas.length) {
@@ -510,6 +525,18 @@
     mostrarCarta();
   }
 
+  function actualizarAviso() {
+    var aviso = $("fin-aviso");
+    if (estado.sinKindle > 0) {
+      aviso.textContent = estado.sinKindle === 1
+        ? "1 respuesta se guardó en Toolbox pero no llegó al Vocabulary Builder del Kindle."
+        : estado.sinKindle + " respuestas se guardaron en Toolbox pero no llegaron al Vocabulary Builder del Kindle.";
+      aviso.classList.remove("oculto");
+    } else {
+      aviso.classList.add("oculto");
+    }
+  }
+
   function terminar() {
     $("barra").style.width = "100%";
     $("fin-sabidas").textContent = estado.sabidas;
@@ -517,6 +544,7 @@
     $("fin-mensaje").textContent = estado.falladas === 0
       ? "Ronda perfecta. Las palabras que sabías vuelven más adelante."
       : "Las que fallaste conviene verlas de nuevo hoy.";
+    actualizarAviso();
     pantalla("fin");
   }
 

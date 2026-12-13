@@ -162,18 +162,84 @@ Registra un repaso. `Content-Type: application/json`.
 { "palabra": "serendipity", "sabia": true }
 ```
 
-Respuesta:
+`sabia` tiene que ser un **booleano JSON** (`true` / `false`), no `0`, `1` ni
+la cadena `"true"`. Cualquier otra cosa se interpreta como `false`.
+
+### Respuesta cuando el repaso llegó al Kindle
 
 ```json
-{ "ok": true }
+{
+  "ok": true,
+  "kindle": true,
+  "racha": 3,
+  "repasos": 4,
+  "proximo": 1765686400
+}
 ```
 
-Errores:
+- `racha` — aciertos consecutivos después de este repaso (un fallo la pone en 0).
+- `repasos` — `review_count` resultante.
+- `proximo` — timestamp Unix del próximo repaso, según el algoritmo de KOReader.
 
-- `400` si falta `palabra` o el JSON no se puede leer.
+### Respuesta cuando no se pudo escribir en el Kindle
 
-> Este progreso se guarda en `toolbox/progreso.json`, **aparte** de
-> `vocabulary_builder.sqlite3`. Toolbox nunca escribe en la base de KOReader.
+```json
+{
+  "ok": true,
+  "kindle": false,
+  "motivo": "El Vocabulary Builder está abierto en el lector"
+}
+```
+
+`ok` sigue siendo `true` a propósito: el repaso **sí** quedó registrado en
+`toolbox/progreso.json`. Lo que no llegó fue la escritura en la base de
+KOReader. `motivo` dice por qué. Motivos posibles:
+
+| `motivo` | Por qué |
+|---|---|
+| `Escritura desactivada` | Se apagó desde el panel del Kindle |
+| `El Vocabulary Builder está abierto en el lector` | Guarda cambios en memoria al cerrar y pisaría el nuestro |
+| `Esquema desconocido (…)` | KOReader cambió el esquema; no adivinamos columnas |
+| `No se pudo respaldar la base` | Sin respaldo previo no se escribe |
+| `La base está bloqueada` | Otro proceso tiene el candado de escritura |
+| `La palabra no está en el Vocabulary Builder` | Se borró del lector y el celular todavía la tenía |
+
+### Qué escribe
+
+Un solo `UPDATE` sobre una fila existente:
+
+```sql
+UPDATE vocabulary
+   SET review_count = ?, streak_count = ?, review_time = ?, due_time = ?
+ WHERE word = ?;
+```
+
+Nunca `INSERT`, nunca `DELETE`, nunca cambios de esquema. `word`, `title_id`,
+`highlight`, `prev_context`, `next_context`, `create_time` y `title.filter`
+no se tocan.
+
+Los intervalos replican `VocabularyBuilder:gotOrForgot` de KOReader:
+
+| Racha tras responder | Próximo repaso |
+|---|---|
+| 0 | +5 min |
+| 1 | +30 min |
+| 2 | +12 h |
+| 3 | +24 h |
+| 4 | +48 h |
+| 5 | +96 h |
+| 6 | +7 días |
+| 7 | +15 días |
+| ≥ 8 | +30 días × 2^(racha−8), techo de 6 doblajes |
+
+Antes de escribir se guarda un respaldo consistente en
+`toolbox/respaldos/vocabulary_builder-<fecha>.sqlite3` (uno por día, se
+conservan los últimos 5). Si no se puede respaldar, no se escribe.
+
+> `GET /api/progreso` sigue devolviendo **solo** el registro propio de
+> Toolbox. La verdad sobre el repaso ahora vive en la base de KOReader:
+> después de cada `POST`, `/api/mazo?modo=pendientes` refleja lo que el
+> lector tiene agendado.
 
 ---
 
@@ -193,6 +259,9 @@ Errores:
 
 ## Notas para la app Kotlin
 
+- **`POST /api/progreso` es el único endpoint con efectos persistentes en
+  KOReader.** Todo lo demás es de solo lectura. Si el cliente quiere ser
+  conservador, puede ofrecer un modo "solo repasar" y no llamarlo.
 - **Descubrimiento**: por ahora no hay mDNS. La IP y el PIN se leen de la
   pantalla del Kindle. Se puede agregar `_toolbox._tcp` más adelante.
 - **Sin HTTPS**: es HTTP plano en la red local. No transmite contraseñas

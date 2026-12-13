@@ -7,9 +7,10 @@ navaja suiza: reloj, notas, panel del sistema, y lo que venga.
 Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 (Kindle, Kobo, PocketBook, Android…), no solo en el modelo de quien lo escribió.
 
-> **Estado: 0.3.0 — fases 0 a 2.5.** Tres herramientas locales y la primera
+> **Estado: 0.4.0 — fases 0 a 2.6.** Tres herramientas locales y la primera
 > con red: un servidor HTTP que sirve tu vocabulario al celular como tarjetas
-> de repaso, con la definición del diccionario de KOReader en el dorso.
+> de repaso, con la definición del diccionario en el dorso y el resultado del
+> repaso escrito de vuelta en la base de KOReader.
 >
 > Probado en un solo modelo (Kindle Basic 2024). Si lo probás en otro lector,
 > contá cómo fue en *Issues*.
@@ -97,10 +98,46 @@ al tocar una palabra, así que ves exactamente lo mismo que en el libro. La
 primera consulta de cada palabra tarda un instante (se nota en el Kindle, no
 en el celular); después queda cacheada en `toolbox/definiciones.json`.
 
-**Qué NO hace (todavía):** no escribe en la base de KOReader. El progreso de
-estas rondas se guarda en `toolbox/progreso.json`, aparte, a propósito: la
-base de vocabulario es tuya y no queremos corromperla. Sincronizar el repaso
-con el algoritmo de KOReader es un paso posterior.
+**El repaso vuelve al Kindle.** Cuando marcás una tarjeta en el celular,
+Toolbox escribe el resultado en la base del Vocabulary Builder: se actualizan
+`review_count`, `streak_count`, `review_time` y `due_time`, con el mismo
+algoritmo de intervalos que usa KOReader. El lector y el celular dejan de ser
+dos historiales paralelos: son el mismo.
+
+### Qué toca y qué no
+
+Un `UPDATE` de cuatro columnas numéricas de una fila que ya existe. Nunca
+`INSERT`, nunca `DELETE`, nunca cambios de esquema. La palabra, el libro, los
+contextos y el filtro de libros no se tocan.
+
+### Las tres guardas
+
+1. **Respaldo previo.** Antes de escribir se guarda una copia consistente en
+   `toolbox/respaldos/` (uno por día, se conservan 5). Si no se puede
+   respaldar, **no se escribe**.
+2. **Versión de esquema.** Si `PRAGMA user_version` no es la que conocemos,
+   no se escribe: preferimos no adivinar columnas.
+3. **Concurrencia.** Si el diálogo del Vocabulary Builder está abierto, no se
+   escribe. KOReader acumula los cambios en memoria y los vuelca al cerrarlo;
+   escribir en ese momento es pedir que nos pise.
+
+Se puede apagar desde el panel del Kindle (**Activar/desactivar escritura**).
+También hay que saber una cosa del diseño: si repasás en el Kindle **con el
+Vocabulary Builder abierto** y en paralelo respondés en el celular, al cerrar
+ese diálogo el lector puede sobrescribir lo que hiciste en el celular. No hay
+forma limpia de evitarlo sin que sea KOReader el que escriba; la guarda 3
+reduce la ventana, no la elimina.
+
+### Restaurar un respaldo
+
+```sh
+# en el lector, con KOReader CERRADO
+cd koreader/settings       # o donde esté tu carpeta de ajustes
+cp toolbox/respaldos/vocabulary_builder-2026-12-13-193000.sqlite3 vocabulary_builder.sqlite3
+```
+
+El progreso propio (lo que Toolbox registró por su cuenta) queda en
+`toolbox/progreso.json`, aparte, como registro de auditoría.
 
 La API está documentada en [`docs/API.md`](docs/API.md) y es la que va a
 consumir la app Android cuando llegue.
@@ -226,6 +263,11 @@ Genera `dist/toolbox-<versión>.zip`.
   binario `sdcv` trabajando; el celular no lo nota porque espera la respuesta.
   Después queda en caché y es instantáneo. Si una palabra no aparece, revisá
   que tengas diccionarios instalados en KOReader (`data/dict`).
+- **La escritura en la base de KOReader es lo más delicado del proyecto.**
+  Es la única parte que modifica datos que no son suyos. Está protegida con
+  respaldo previo, verificación de esquema y bloqueo del caso concurrente,
+  pero **todavía no se probó en un dispositivo real**: tratala como beta y,
+  si algo sale mal, restaurá el respaldo de `toolbox/respaldos/`.
 - **Probado en un solo modelo** (Kindle Basic 2024, 11.ª gen). Las APIs son
   las abstractas de KOReader, pero falta confirmación en el resto.
 - **Comandos de shell**: si un modelo no trae `free` o `ifconfig`, esa fila
@@ -240,8 +282,8 @@ Genera `dist/toolbox-<versión>.zip`.
   **Flashcards** con el vocabulario de KOReader. ✅
 - **0.3.0** — Fase 2.5: definiciones del diccionario vía `sdcv`, con caché,
   y tarjetas que se dan vuelta con significado. ✅
-- **0.4.0** — Escribir el repaso de vuelta en la base del Vocabulary Builder
-  (mismo algoritmo de intervalos que usa KOReader).
+- **0.4.0** — Fase 2.6: el repaso se escribe de vuelta en la base del
+  Vocabulary Builder, con respaldo previo. ✅
 - **1.0.0** — Fase 3: app Android en Kotlin como cliente de esta API.
 
 La regla de siempre: **la API ya está definida en [`docs/API.md`](docs/API.md)**.

@@ -4,6 +4,39 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.4.0] - 2026-12-13
+
+Fase 2.6: el repaso vuelve al Kindle.
+
+Hasta ahora el celular era un espejo del vocabulario: repasabas, pero KOReader
+no se enteraba. Ahora cada respuesta se escribe en la base del Vocabulary
+Builder, con el mismo algoritmo de intervalos del lector.
+
+### Agregado
+
+- **`toolbox/repaso.lua`**: réplica de `VocabularyBuilder:gotOrForgot`
+  (intervalos 5 min → 30 min → 12 h → 24 h → 48 h → 96 h → 7 d → 15 d →
+  30 d × 2^(racha−8), con techo de 6 doblajes).
+- **Respaldo previo obligatorio**: copia consistente con `VACUUM INTO` en
+  `toolbox/respaldos/`, uno por día, se conservan 5. Sin respaldo no se
+  escribe.
+- **Verificación de `PRAGMA user_version`** antes de escribir. Si el esquema
+  no es el conocido (20240905), no se escribe nada.
+- **Guarda de concurrencia**: no se escribe con el diálogo del Vocabulary
+  Builder abierto, porque KOReader vuelca sus cambios en memoria al cerrarlo.
+- **Interruptor** en el panel del Kindle: activar/desactivar la escritura.
+- `/api/progreso` devuelve `kindle`, `racha`, `repasos`, `proximo` y, si falló,
+  `motivo`. La app web avisa al final de la ronda cuántas respuestas no
+  llegaron al lector.
+
+### Notas
+
+- Se escribe solo en `review_count`, `streak_count`, `review_time` y
+  `due_time` de una fila existente. Nada más.
+- `sabia` ahora tiene que ser un booleano JSON.
+- Sigue sin probarse en un dispositivo real. Es la función más delicada del
+  proyecto.
+
 ## [0.3.0] - 2026-12-13
 
 Fase 2.5: definiciones del diccionario.

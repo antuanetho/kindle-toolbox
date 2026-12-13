@@ -21,6 +21,7 @@ local json = require("json")
 local Almacen = require("toolbox.almacen")
 local Diccionario = require("toolbox.diccionario")
 local Red = require("toolbox.red")
+local Repaso = require("toolbox.repaso")
 local Servidor = require("toolbox.servidor")
 local UI = require("toolbox.ui")
 local Vocabulario = require("toolbox.vocabulario")
@@ -136,20 +137,39 @@ local function construirRutas(ctx)
                 return 400, "json", '{"error":"Falta el campo palabra"}'
             end
 
-            local progreso = leerProgreso()
-            local entrada = progreso[datos.palabra] or { sabidas = 0, falladas = 0 }
+            local sabia = datos.sabia == true
+            local palabra = tostring(datos.palabra)
 
-            if datos.sabia then
+            -- Primero el registro propio: es barato y nunca falla por culpa de
+            -- la base de KOReader.
+            local progreso = leerProgreso()
+            local entrada = progreso[palabra] or { sabidas = 0, falladas = 0 }
+
+            if sabia then
                 entrada.sabidas = (entrada.sabidas or 0) + 1
             else
                 entrada.falladas = (entrada.falladas or 0) + 1
             end
             entrada.ultima = os.time()
 
-            progreso[datos.palabra] = entrada
+            progreso[palabra] = entrada
             guardarProgreso(progreso)
 
-            return 200, "json", '{"ok":true}'
+            -- Después, el write-back. Si falla, la respuesta lo dice: no
+            -- mentimos con un 200 seco.
+            local escrito, detalle = Repaso.registrar(palabra, sabia)
+
+            local respuesta = { ok = true, kindle = escrito == true }
+
+            if escrito then
+                respuesta.racha = detalle.racha
+                respuesta.repasos = detalle.repasos
+                respuesta.proximo = detalle.vence
+            else
+                respuesta.motivo = tostring(detalle)
+            end
+
+            return 200, "json", json.encode(respuesta)
         end,
     }
 end
@@ -168,6 +188,8 @@ local function mostrarPanel(ctx)
     local url = ctx.servidor:url()
     local panel
 
+    local escribible, estadoRepaso = Repaso.estado()
+
     panel = KeyValuePage:new{
         title = _("Flashcards en el celular"),
         kv_pairs = {
@@ -175,8 +197,16 @@ local function mostrarPanel(ctx)
             { _("PIN"), ctx.servidor.pin },
             { _("Palabras guardadas"), tostring(Vocabulario.contar()) },
             { _("Diccionario"), Diccionario.disponible() and _("disponible") or _("no instalado") },
+            { _("Repaso guardado en el Kindle"), estadoRepaso },
             { _("Código QR"), _("tocar para ampliar"), callback = function()
                 mostrarQR(url)
+            end },
+            { _("Activar/desactivar escritura"), Repaso.habilitado() and _("activada") or _("desactivada"),
+              callback = function()
+                local ahora = Repaso.alternar()
+                UIManager:close(panel)
+                UI.aviso(ahora and _("Toolbox escribirá el repaso en el Kindle.")
+                    or _("Toolbox ya no escribirá en la base del vocabulario."))
             end },
             { _("Vaciar caché de definiciones"), _("tocar"), callback = function()
                 Diccionario.vaciarCache()
