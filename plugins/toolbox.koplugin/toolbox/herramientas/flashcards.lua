@@ -188,7 +188,7 @@ local function mostrarPanel(ctx)
     local url = ctx.servidor:url()
     local panel
 
-    local escribible, estadoRepaso = Repaso.estado()
+    local estadoRepaso = select(2, Repaso.estado())
 
     panel = KeyValuePage:new{
         title = _("Flashcards en el celular"),
