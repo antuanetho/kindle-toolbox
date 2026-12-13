@@ -7,9 +7,9 @@ navaja suiza: reloj, notas, panel del sistema, y lo que venga.
 Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 (Kindle, Kobo, PocketBook, Android…), no solo en el modelo de quien lo escribió.
 
-> **Estado: 0.1.0 — fase 0 + 1.** Todo es local, sin red y sin celular.
-> Tres herramientas de ejemplo que demuestran las tres capacidades base:
-> dibujar en pantalla completa, persistir datos y ejecutar comandos del sistema.
+> **Estado: 0.2.0 — fases 0, 1 y 2.** Tres herramientas locales y la primera
+> con red: un servidor HTTP que sirve las palabras del Vocabulary Builder
+> al celular como tarjetas de repaso.
 
 ---
 
@@ -63,8 +63,34 @@ Si no aparece, revisá `/mnt/us/koreader/crash.log` y `koreader.log`.
 | **Reloj** | Hora gigante a pantalla completa | Widget propio, refresco e-ink controlado |
 | **Notas** | Crear, leer y borrar notas `.txt` | Listas, entrada de texto, persistencia |
 | **Sistema** | Modelo, pantalla, batería, disco, memoria, IP | Shell en subproceso sin congelar la UI |
+| **Flashcards** | Sirve tu vocabulario al celular por HTTP | Servidor sin bloquear, SQLite, API JSON |
 
 Más **Acerca de Toolbox**, que muestra versión, rutas y qué hardware detecta.
+
+---
+
+## Flashcards desde el celular
+
+Esta es la herramienta que justifica todo lo demás.
+
+1. En el Kindle: **Herramientas → Toolbox → Flashcards (vocabulario)**.
+2. KOReader prende el WiFi si hace falta y muestra una dirección y un PIN:
+   `http://192.168.1.42:8899/?pin=482913`
+3. Abrí esa dirección en el navegador del celular (o tocá **Código QR** y
+   escanealo). Tiene que estar en la misma red WiFi.
+4. Repasá: tocás la tarjeta para darla vuelta y marcás **La sabía** o
+   **No la sabía**.
+
+Las palabras salen del plugin **Vocabulary Builder** de KOReader: son las
+que guardaste al buscar en el diccionario. No hay que exportar nada.
+
+**Qué NO hace (todavía):** no escribe en la base de KOReader. El progreso de
+estas rondas se guarda en `toolbox/progreso.json`, aparte, a propósito: la
+base de vocabulario es tuya y no queremos corromperla. Sincronizar el repaso
+con el algoritmo de KOReader es un paso posterior.
+
+La API está documentada en [`docs/API.md`](docs/API.md) y es la que va a
+consumir la app Android cuando llegue.
 
 ---
 
@@ -130,8 +156,9 @@ Regla de oro: **detectar capacidades, no modelos**.
 
 Y dos trampas de KOReader:
 
-- **Nunca `os.execute` directo**: congela la interfaz. Usá
-  `Trapper:dismissableRunInSubprocess(función, "texto…", true)`.
+- **Nada de comandos lentos con `os.execute`**: congela la interfaz. Usá
+  `Trapper:dismissableRunInSubprocess(función, "texto…", true)`. Los comandos
+  instantáneos (`iptables`) sí pueden ir directo.
 - **Nunca envuelvas en `pcall` una herramienta que use `Trapper`**: `Trapper`
   hace `coroutine.yield()` y el `pcall` rompe el yield.
 
@@ -173,11 +200,16 @@ Genera `dist/toolbox-<versión>.zip`.
 
 ## Limitaciones conocidas
 
-- **El reloj se apaga si el dispositivo se suspende.** Es a propósito: forzar
-  "quedarse despierto" se come la batería. Un modo "reloj permanente" queda
-  para más adelante.
+- **El servidor se apaga si el Kindle se suspende.** Es a propósito: preferimos
+  eso a que te encuentres el puerto abierto por olvido. Si necesitás sesiones
+  largas, subí el tiempo de autosuspensión en KOReader antes de empezar.
+- **El PIN es de 6 dígitos y va en la URL.** No es HTTPS: cualquiera en tu
+  red que vea el tráfico podría leerlo. Por eso el servidor solo escucha
+  cuando vos lo encendés, y solo en tu red local.
+- **El reloj se apaga si el dispositivo se suspende.** Igual que arriba.
 - **Las notas son de una línea.** `InputDialog` en KOReader es de una línea;
   un editor multilínea propio es trabajo aparte.
+- **Sin definiciones en las tarjetas.** El Vocabulary Builder no las guarda.
 - **Probado en un solo modelo** (Kindle Basic 2024, 11.ª gen). Las APIs son
   las abstractas de KOReader, pero falta confirmación en el resto.
 - **Comandos de shell**: si un modelo no trae `free` o `ifconfig`, esa fila
@@ -188,14 +220,15 @@ Genera `dist/toolbox-<versión>.zip`.
 ## Hoja de ruta
 
 - **0.1.0** — Fase 0 + 1: esqueleto instalable, reloj, notas, sistema. ✅
-- **0.2.0** — Fase 1.5: más herramientas locales, atajos por gestos,
-  traducciones (`l10n`).
-- **0.3.0** — Fase 2: transporte. Servidor HTTP bajo demanda, PIN en pantalla,
-  subida y descarga de archivos, `API.md` documentada.
-- **1.0.0** — Fase 3: app Android en Kotlin como cliente de esa API.
+- **0.2.0** — Fase 2: servidor HTTP bajo demanda, PIN, API JSON y
+  **Flashcards** con el vocabulario de KOReader. ✅
+- **0.3.0** — Fase 2.5: escribir el repaso de vuelta en la base del
+  Vocabulary Builder (mismo algoritmo de intervalos que usa KOReader),
+  y más herramientas sobre la misma API.
+- **1.0.0** — Fase 3: app Android en Kotlin como cliente de esta API.
 
-La regla de siempre: **la API se congela recién en la 0.3.0**. Cualquier
-cliente (app, web, script) se escribe después.
+La regla de siempre: **la API ya está definida en [`docs/API.md`](docs/API.md)**.
+Cualquier cliente (app, web, script) se escribe contra eso.
 
 ---
 

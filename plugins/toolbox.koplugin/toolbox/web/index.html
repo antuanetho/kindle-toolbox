@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>Toolbox · Flashcards</title>
+<style>
+  :root {
+    --fondo: #f6f6f4;
+    --tinta: #141414;
+    --tenue: #6b6b6b;
+    --linea: #e2e2de;
+    --acento: #2563eb;
+    --rojo: #b42318;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: var(--fondo);
+    color: var(--tinta);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+             env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  #app { height: 100%; display: flex; flex-direction: column; }
+
+  .pantalla {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 24px 20px;
+    gap: 18px;
+  }
+
+  .oculto { display: none !important; }
+
+  h1 { font-size: 1.6rem; margin: 0; letter-spacing: -0.02em; }
+  p { margin: 0; color: var(--tenue); line-height: 1.5; }
+
+  button {
+    font: inherit;
+    font-weight: 600;
+    border: 0;
+    border-radius: 14px;
+    padding: 16px 18px;
+    background: var(--tinta);
+    color: #fff;
+    touch-action: manipulation;
+    cursor: pointer;
+  }
+  button:active { transform: scale(0.985); }
+  button.secundario { background: #fff; color: var(--tinta); border: 1px solid var(--linea); }
+
+  input[type="text"], input[inputmode="numeric"] {
+    font: inherit;
+    font-size: 1.6rem;
+    letter-spacing: 0.35em;
+    text-align: center;
+    padding: 16px;
+    border-radius: 14px;
+    border: 1px solid var(--linea);
+    background: #fff;
+    color: var(--tinta);
+    width: 100%;
+  }
+
+  .error { color: var(--rojo); font-size: 0.9rem; }
+  .crecer { flex: 1; }
+
+  /* --- repaso --- */
+
+  .barra {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 0.85rem;
+    color: var(--tenue);
+  }
+  .progreso {
+    flex: 1;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--linea);
+    overflow: hidden;
+  }
+  .progreso span {
+    display: block;
+    height: 100%;
+    width: 0%;
+    background: var(--acento);
+    transition: width 0.25s ease;
+  }
+
+  .tarjeta {
+    flex: 1;
+    perspective: 1400px;
+    min-height: 240px;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .tarjeta-interior {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    transform-style: preserve-3d;
+    transition: transform 0.35s ease;
+  }
+  .tarjeta.volteada .tarjeta-interior { transform: rotateY(180deg); }
+
+  .cara {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    padding: 28px 22px;
+    border-radius: 20px;
+    background: #fff;
+    border: 1px solid var(--linea);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    overflow: auto;
+  }
+  .cara.dorso { transform: rotateY(180deg); justify-content: flex-start; text-align: left; }
+
+  .palabra {
+    font-size: clamp(2rem, 11vw, 3.4rem);
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    text-align: center;
+    word-break: break-word;
+  }
+  .pista { font-size: 0.85rem; color: var(--tenue); }
+
+  .contexto { font-size: 1.15rem; line-height: 1.55; color: var(--tinta); }
+  .contexto em { color: var(--acento); font-style: normal; font-weight: 600; }
+
+  .meta {
+    margin-top: auto;
+    padding-top: 16px;
+    border-top: 1px solid var(--linea);
+    width: 100%;
+    font-size: 0.82rem;
+    color: var(--tenue);
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .acciones { display: flex; gap: 12px; }
+  .acciones button { flex: 1; }
+  #btn-no { background: #fff; color: var(--rojo); border: 1px solid var(--linea); }
+  #btn-si { background: var(--acento); }
+
+  .fila { display: flex; gap: 12px; align-items: center; }
+  .fila label { display: flex; gap: 10px; align-items: center; color: var(--tenue); }
+  input[type="checkbox"] { width: 22px; height: 22px; }
+
+  .cifras { display: flex; gap: 28px; margin: 8px 0 4px; }
+  .cifra strong { display: block; font-size: 2rem; letter-spacing: -0.03em; }
+  .cifra span { font-size: 0.8rem; color: var(--tenue); text-transform: uppercase; letter-spacing: 0.06em; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <!-- 1. PIN -->
+  <section id="pantalla-pin" class="pantalla oculto">
+    <div class="crecer"></div>
+    <h1>Conectar</h1>
+    <p>Escribí el PIN de 6 dígitos que muestra la pantalla del Kindle.</p>
+    <input id="pin" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="6"
+           placeholder="000000" autocomplete="one-time-code">
+    <button id="btn-pin">Entrar</button>
+    <p id="error-pin" class="error"></p>
+    <div class="crecer"></div>
+  </section>
+
+  <!-- 2. inicio -->
+  <section id="pantalla-inicio" class="pantalla oculto">
+    <div class="crecer"></div>
+    <h1>Flashcards</h1>
+    <p id="resumen">Leyendo el vocabulario…</p>
+    <div class="fila">
+      <label><input type="checkbox" id="solo-pendientes"> Solo las que tocan hoy</label>
+    </div>
+    <button id="btn-empezar" disabled>Empezar</button>
+    <button id="btn-desconectar" class="secundario">Cambiar de Kindle</button>
+    <div class="crecer"></div>
+  </section>
+
+  <!-- 3. repaso -->
+  <section id="pantalla-repaso" class="pantalla oculto">
+    <div class="barra">
+      <span id="contador">0 / 0</span>
+      <div class="progreso"><span id="barra"></span></div>
+    </div>
+
+    <div id="tarjeta" class="tarjeta">
+      <div class="tarjeta-interior">
+        <div class="cara frente">
+          <div class="palabra" id="palabra">—</div>
+          <div class="pista">tocá para dar vuelta</div>
+        </div>
+        <div class="cara dorso">
+          <div class="contexto" id="contexto"></div>
+          <div class="meta">
+            <span id="libro"></span>
+            <span id="stats"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="acciones oculto" id="acciones">
+      <button id="btn-no">No la sabía</button>
+      <button id="btn-si">La sabía</button>
+    </div>
+  </section>
+
+  <!-- 4. fin -->
+  <section id="pantalla-fin" class="pantalla oculto">
+    <div class="crecer"></div>
+    <h1>Ronda terminada</h1>
+    <div class="cifras">
+      <div class="cifra"><strong id="fin-sabidas">0</strong><span>sabidas</span></div>
+      <div class="cifra"><strong id="fin-falladas">0</strong><span>a repasar</span></div>
+    </div>
+    <p id="fin-mensaje"></p>
+    <button id="btn-otra">Otra ronda</button>
+    <button id="btn-inicio" class="secundario">Volver</button>
+    <div class="crecer"></div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var CLAVE_PIN = "toolbox_pin";
+  var estado = {
+    pin: null,
+    cartas: [],
+    indice: 0,
+    sabidas: 0,
+    falladas: 0,
+    volteada: false
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  function pantalla(nombre) {
+    ["pin", "inicio", "repaso", "fin"].forEach(function (p) {
+      $("pantalla-" + p).classList.toggle("oculto", p !== nombre);
+    });
+  }
+
+  // --- red ---
+
+  function conPin(ruta) {
+    var sep = ruta.indexOf("?") === -1 ? "?" : "&";
+    return ruta + sep + "pin=" + encodeURIComponent(estado.pin);
+  }
+
+  function api(ruta, opciones) {
+    opciones = opciones || {};
+    return fetch(conPin(ruta), opciones).then(function (respuesta) {
+      if (respuesta.status === 401) {
+        throw new Error("pin");
+      }
+      if (!respuesta.ok) {
+        throw new Error("HTTP " + respuesta.status);
+      }
+      return respuesta.json();
+    });
+  }
+
+  // --- utilidades ---
+
+  function mezclar(lista) {
+    var copia = lista.slice();
+    for (var i = copia.length - 1; i > 0; i--) {
+      var j = Math.floor(Math.random() * (i + 1));
+      var tmp = copia[i];
+      copia[i] = copia[j];
+      copia[j] = tmp;
+    }
+    return copia;
+  }
+
+  function recortar(texto, maximo) {
+    texto = (texto || "").trim().replace(/\s+/g, " ");
+    if (texto.length <= maximo) {
+      return texto;
+    }
+    return texto.slice(0, maximo - 1).trim() + "…";
+  }
+
+  function contexto(carta) {
+    var antes = (carta.antes || "").trim();
+    var despues = (carta.despues || "").trim();
+    var palabra = carta.palabra || "";
+
+    if (!antes && !despues) {
+      return recortar(carta.resaltado || "", 240);
+    }
+    return recortar(
+      (antes ? antes + " " : "") + "«" + palabra + "»" + (despues ? " " + despues : ""),
+      260
+    );
+  }
+
+  // --- pantallas ---
+
+  function pedirPin() {
+    estado.pin = null;
+    try { localStorage.removeItem(CLAVE_PIN); } catch (e) {}
+    pantalla("pin");
+    $("pin").focus();
+  }
+
+  function cargarInicio() {
+    pantalla("inicio");
+    $("resumen").textContent = "Leyendo el vocabulario…";
+    $("btn-empezar").disabled = true;
+
+    api("/api/mazo").then(function (datos) {
+      var total = (datos && typeof datos.total === "number") ? datos.total : 0;
+      $("resumen").textContent = total === 0
+        ? "No hay palabras guardadas todavía."
+        : "Hay " + total + (total === 1 ? " palabra guardada." : " palabras guardadas.");
+      $("btn-empezar").disabled = total === 0;
+    }).catch(function (err) {
+      if (err.message === "pin") {
+        pedirPin();
+        return;
+      }
+      $("resumen").textContent = "No se pudo leer el vocabulario.";
+    });
+  }
+
+  function empezar() {
+    var ruta = "/api/mazo";
+    if ($("solo-pendientes").checked) {
+      ruta += "?modo=pendientes";
+    }
+
+    $("btn-empezar").disabled = true;
+    $("btn-empezar").textContent = "Cargando…";
+
+    api(ruta).then(function (datos) {
+      var lista = (datos && Array.isArray(datos.palabras)) ? datos.palabras : [];
+
+      if (lista.length === 0) {
+        $("resumen").textContent = "No hay palabras para repasar con ese filtro.";
+        $("btn-empezar").disabled = false;
+        $("btn-empezar").textContent = "Empezar";
+        return;
+      }
+
+      estado.cartas = mezclar(lista);
+      estado.indice = 0;
+      estado.sabidas = 0;
+      estado.falladas = 0;
+      $("btn-empezar").textContent = "Empezar";
+      $("btn-empezar").disabled = false;
+      pantalla("repaso");
+      mostrarCarta();
+    }).catch(function (err) {
+      $("btn-empezar").disabled = false;
+      $("btn-empezar").textContent = "Empezar";
+      if (err.message === "pin") {
+        pedirPin();
+      }
+    });
+  }
+
+  function mostrarCarta() {
+    var carta = estado.cartas[estado.indice];
+    var total = estado.cartas.length;
+
+    estado.volteada = false;
+    $("tarjeta").classList.remove("volteada");
+    $("acciones").classList.add("oculto");
+
+    $("palabra").textContent = carta.palabra || "—";
+    $("contexto").textContent = contexto(carta) || "Sin contexto guardado.";
+    $("libro").textContent = carta.libro ? recortar(carta.libro, 42) : "Sin libro";
+    $("stats").textContent = "repasos " + (carta.repasos || 0) + " · racha " + (carta.racha || 0);
+
+    $("contador").textContent = (estado.indice + 1) + " / " + total;
+    $("barra").style.width = (estado.indice / total * 100) + "%";
+  }
+
+  function voltear() {
+    estado.volteada = !estado.volteada;
+    $("tarjeta").classList.toggle("volteada", estado.volteada);
+    $("acciones").classList.toggle("oculto", !estado.volteada);
+  }
+
+  function responder(sabia) {
+    var carta = estado.cartas[estado.indice];
+    if (!carta) { return; }
+
+    if (sabia) { estado.sabidas++; } else { estado.falladas++; }
+
+    // Se manda sin bloquear: si falla, no arruina el repaso.
+    fetch(conPin("/api/progreso"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ palabra: carta.palabra, sabia: !!sabia })
+    }).catch(function () {});
+
+    estado.indice++;
+    if (estado.indice >= estado.cartas.length) {
+      terminar();
+      return;
+    }
+    mostrarCarta();
+  }
+
+  function terminar() {
+    $("barra").style.width = "100%";
+    $("fin-sabidas").textContent = estado.sabidas;
+    $("fin-falladas").textContent = estado.falladas;
+    $("fin-mensaje").textContent = estado.falladas === 0
+      ? "Ronda perfecta. Las palabras que sabías vuelven más adelante."
+      : "Las que fallaste conviene verlas de nuevo hoy.";
+    pantalla("fin");
+  }
+
+  // --- eventos ---
+
+  $("btn-pin").addEventListener("click", function () {
+    var valor = ($("pin").value || "").replace(/\D/g, "");
+    if (valor.length !== 6) {
+      $("error-pin").textContent = "El PIN tiene 6 dígitos.";
+      return;
+    }
+    $("error-pin").textContent = "";
+    estado.pin = valor;
+    try { localStorage.setItem(CLAVE_PIN, valor); } catch (e) {}
+    cargarInicio();
+  });
+
+  $("pin").addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") { $("btn-pin").click(); }
+  });
+
+  $("btn-empezar").addEventListener("click", empezar);
+  $("btn-desconectar").addEventListener("click", pedirPin);
+  $("btn-otra").addEventListener("click", empezar);
+  $("btn-inicio").addEventListener("click", cargarInicio);
+  $("tarjeta").addEventListener("click", voltear);
+  $("btn-si").addEventListener("click", function () { responder(true); });
+  $("btn-no").addEventListener("click", function () { responder(false); });
+
+  // --- arranque ---
+
+  var desdeUrl = new URLSearchParams(location.search).get("pin");
+  if (desdeUrl && /^\d{6}$/.test(desdeUrl)) {
+    estado.pin = desdeUrl;
+    try { localStorage.setItem(CLAVE_PIN, desdeUrl); } catch (e) {}
+    // Limpiamos el PIN de la barra de direcciones.
+    history.replaceState(null, "", location.pathname);
+  } else {
+    try { estado.pin = localStorage.getItem(CLAVE_PIN); } catch (e) {}
+  }
+
+  if (estado.pin) {
+    cargarInicio();
+  } else {
+    pedirPin();
+  }
+})();
+</script>
+</body>
+</html>

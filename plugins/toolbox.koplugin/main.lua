@@ -97,6 +97,22 @@ function Toolbox:abrirHerramienta(herramienta)
     herramienta.abrir(self)
 end
 
+-- Si el equipo se suspende o KOReader se cierra, el servidor no puede quedar
+-- escuchando: además de gastar batería, dejaría el puerto abierto en iptables.
+function Toolbox:onSuspend()
+    if self.servidor then
+        self.servidor:detener()
+    end
+end
+
+function Toolbox:onEnterStandby()
+    self:onSuspend()
+end
+
+function Toolbox:onExit()
+    self:onSuspend()
+end
+
 function Toolbox:acercaDe()
     local pares = {
         { _("Versión"), self.version or "?" },

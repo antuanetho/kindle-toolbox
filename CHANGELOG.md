@@ -4,6 +4,34 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.2.0] - 2026-12-13
+
+Fase 2: transporte. Primera herramienta con red.
+
+### Agregado
+
+- **Flashcards (vocabulario)**: sirve las palabras guardadas por el
+  Vocabulary Builder de KOReader a un navegador de celular, como tarjetas
+  de repaso con vuelta de tarjeta y marcado "la sabía / no la sabía".
+- **Servidor HTTP** (`toolbox/servidor.lua`) montado sobre
+  `ui/message/simpletcpserver` de KOReader: atiende sin bloquear la
+  interfaz, con PIN de 6 dígitos.
+- Apertura automática del puerto en `iptables` en Kindle, y cierre al
+  detener el servidor.
+- **API JSON** documentada en [`docs/API.md`](docs/API.md):
+  `/api/estado`, `/api/mazo`, `GET|POST /api/progreso`.
+- **App web** (`toolbox/web/index.html`) sin dependencias: funciona en
+  cualquier navegador, guarda el PIN y permite filtrar por vencidas.
+- Lectura de solo lectura de `vocabulary_builder.sqlite3`.
+- Progreso de repaso propio en `toolbox/progreso.json`.
+- Código QR de la dirección para escanear desde el celular.
+- El servidor se detiene solo en `onSuspend`, `onEnterStandby` y `onExit`.
+
+### Notas
+
+- No se escribe en la base de vocabulario de KOReader. Es deliberado.
+- El servidor no sobrevive a la suspensión del equipo.
+
 ## [0.1.0] - 2026-12-13
 
 Primera versión instalable. Fase 0 + 1: todo local, sin red.

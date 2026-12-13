@@ -1,0 +1,202 @@
+--[[--
+Herramienta: Flashcards.
+
+Primera herramienta con red. Levanta un servidor HTTP local y sirve las
+palabras guardadas por el Vocabulary Builder de KOReader, para repasarlas
+desde el navegador del celular.
+
+El celular no habla con KOReader: habla con una API HTTP mínima, documentada
+en docs/API.md. La app Android (fase 3) va a consumir esa misma API.
+
+Solo lectura sobre la base de vocabulario. El progreso de repaso se guarda
+en un JSON propio, aparte.
+--]]
+
+local Device = require("device")
+local KeyValuePage = require("ui/widget/keyvaluepage")
+local NetworkMgr = require("ui/network/manager")
+local QRMessage = require("ui/widget/qrmessage")
+local UIManager = require("ui/uimanager")
+local json = require("json")
+local Almacen = require("toolbox.almacen")
+local Red = require("toolbox.red")
+local Servidor = require("toolbox.servidor")
+local UI = require("toolbox.ui")
+local Vocabulario = require("toolbox.vocabulario")
+local _ = require("gettext")
+
+local PUERTO = 8899
+local ARCHIVO_PROGRESO = "progreso.json"
+
+local Herramienta = {
+    id = "flashcards",
+    nombre = _("Flashcards (vocabulario)"),
+    descripcion = _("Sirve las palabras guardadas al celular como tarjetas."),
+    orden = 40,
+}
+
+--------------------------------------------------------------------------
+-- Progreso propio (nunca tocamos la base de KOReader)
+--------------------------------------------------------------------------
+
+local function leerProgreso()
+    local texto = Almacen.leer(Almacen.ruta(ARCHIVO_PROGRESO))
+    if not texto then
+        return {}
+    end
+    local ok, datos = pcall(json.decode, texto)
+    if not ok or type(datos) ~= "table" then
+        return {}
+    end
+    return datos
+end
+
+local function guardarProgreso(datos)
+    Almacen.escribir(Almacen.ruta(ARCHIVO_PROGRESO), json.encode(datos))
+end
+
+--------------------------------------------------------------------------
+-- API
+--------------------------------------------------------------------------
+
+local function construirRutas(ctx)
+    return {
+        ["GET /api/estado"] = function()
+            return 200, "json", json.encode({
+                nombre = "Toolbox",
+                version = ctx.version,
+                dispositivo = Device:model(),
+                palabras = Vocabulario.contar(),
+                servidor = ctx.servidor.puerto,
+            })
+        end,
+
+        ["GET /api/mazo"] = function(pedido)
+            local palabras = Vocabulario.listar{
+                soloPendientes = pedido.parametros.modo == "pendientes",
+            }
+            return 200, "json", json.encode({
+                total = #palabras,
+                palabras = palabras,
+            })
+        end,
+
+        ["GET /api/progreso"] = function()
+            return 200, "json", json.encode(leerProgreso())
+        end,
+
+        ["POST /api/progreso"] = function(pedido)
+            local ok, datos = pcall(json.decode, pedido.cuerpo or "")
+            if not ok or type(datos) ~= "table" or not datos.palabra then
+                return 400, "json", '{"error":"Falta el campo palabra"}'
+            end
+
+            local progreso = leerProgreso()
+            local entrada = progreso[datos.palabra] or { sabidas = 0, falladas = 0 }
+
+            if datos.sabia then
+                entrada.sabidas = (entrada.sabidas or 0) + 1
+            else
+                entrada.falladas = (entrada.falladas or 0) + 1
+            end
+            entrada.ultima = os.time()
+
+            progreso[datos.palabra] = entrada
+            guardarProgreso(progreso)
+
+            return 200, "json", '{"ok":true}'
+        end,
+    }
+end
+
+--------------------------------------------------------------------------
+-- Pantalla
+--------------------------------------------------------------------------
+
+local function mostrarQR(url)
+    UIManager:show(QRMessage:new{
+        text = url,
+    })
+end
+
+local function mostrarPanel(ctx)
+    local url = ctx.servidor:url()
+    local panel
+
+    panel = KeyValuePage:new{
+        title = _("Flashcards en el celular"),
+        kv_pairs = {
+            { _("Abrí esta dirección"), url },
+            { _("PIN"), ctx.servidor.pin },
+            { _("Palabras guardadas"), tostring(Vocabulario.contar()) },
+            { _("Código QR"), _("tocar para ampliar"), callback = function()
+                mostrarQR(url)
+            end },
+            { _("Detener servidor"), _("tocar"), callback = function()
+                UIManager:close(panel)
+                ctx.servidor:detener()
+                UI.aviso(_("Servidor detenido"))
+            end },
+        },
+    }
+
+    UIManager:show(panel)
+end
+
+local function iniciar(ctx)
+    local ip = Red.ipLocal()
+    if not ip then
+        UI.error(_("No se pudo detectar la dirección IP.") .. "\n" ..
+            _("Revisá que el WiFi esté conectado."))
+        return
+    end
+
+    if not ctx.servidor then
+        math.randomseed(os.time())
+        ctx.servidor = Servidor:new{
+            puerto = PUERTO,
+            pin = string.format("%06d", math.random(0, 999999)),
+            raizWeb = ctx.raiz .. "/toolbox/web",
+        }
+        ctx.servidor.rutas = construirRutas(ctx)
+    end
+
+    ctx.servidor.ip = ip
+
+    local ok, err = ctx.servidor:iniciar()
+    if not ok then
+        ctx.servidor = nil
+        UI.error(_("No se pudo iniciar el servidor.") .. "\n\n" .. tostring(err))
+        return
+    end
+
+    mostrarPanel(ctx)
+end
+
+--------------------------------------------------------------------------
+
+function Herramienta.abrir(ctx)
+    if ctx.servidor and ctx.servidor.activa then
+        mostrarPanel(ctx)
+        return
+    end
+
+    if Vocabulario.contar() == 0 then
+        UI.error(_("No hay palabras guardadas en el Vocabulary Builder.") .. "\n\n" ..
+            _("Buscá palabras en el diccionario y guardalas primero."))
+        return
+    end
+
+    -- Si el WiFi está apagado, KOReader lo prende y sigue. Si ya está online,
+    -- arrancamos derecho: evita pasar por el camino de corrutinas del
+    -- network manager cuando no hace falta.
+    if NetworkMgr:isOnline() then
+        iniciar(ctx)
+    else
+        NetworkMgr:runWhenOnline(function()
+            iniciar(ctx)
+        end)
+    end
+end
+
+return Herramienta

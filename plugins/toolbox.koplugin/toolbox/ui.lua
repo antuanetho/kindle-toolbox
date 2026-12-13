@@ -19,11 +19,10 @@ function UI.aviso(texto, segundos)
     })
 end
 
--- Aviso largo, para errores. Se toca para cerrar.
+-- Aviso modal, para errores. Se toca para cerrar (no se va solo).
 function UI.error(texto)
     UIManager:show(InfoMessage:new{
         text = texto,
-        timeout = 5,
     })
 end
 
