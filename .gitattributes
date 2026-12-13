@@ -1,0 +1,5 @@
+# Los scripts de shell tienen que mantener finales de línea LF
+*.sh text eol=lf
+
+# Los .lua se versionan tal cual
+*.lua text eol=lf

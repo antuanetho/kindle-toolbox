@@ -1,0 +1,37 @@
+--[[--
+PLANTILLA DE HERRAMIENTA
+========================
+Copiá este archivo a `algo.lua` (sin el `.txt` final) y ya aparece en el menú.
+No hay que registrarlo en ningún lado: el registro lo descubre solo.
+
+La extensión `.lua.txt` es a propósito, para que no se cargue la plantilla.
+--]]
+
+local UIManager = require("ui/uimanager")
+local InfoMessage = require("ui/widget/infomessage")
+local _ = require("gettext")
+
+local Herramienta = {
+    -- Obligatorios -------------------------------------------------------
+    id = "mi_herramienta",             -- único, sin espacios
+    nombre = _("Mi herramienta"),      -- lo que se ve en el menú
+    -- abrir se define más abajo
+
+    -- Opcionales ---------------------------------------------------------
+    descripcion = _("Qué hace esta herramienta."),
+    orden = 100,                       -- menor = más arriba en el menú
+
+    -- Si devuelve false, la herramienta no se muestra en este dispositivo.
+    -- Útil para cosas que dependen de hardware (luz frontal, teclas, etc.).
+    -- disponible = function(_ctx) return Device:hasFrontlight() end,
+}
+
+-- ctx es la instancia del plugin (main.lua). Desde ahí tenés ctx.ui,
+-- ctx.raiz, y todo lo que agregues al plugin.
+function Herramienta.abrir(_ctx)
+    UIManager:show(InfoMessage:new{
+        text = _("¡Hola desde mi herramienta!"),
+    })
+end
+
+return Herramienta

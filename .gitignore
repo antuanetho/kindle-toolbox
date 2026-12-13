@@ -1,0 +1,5 @@
+dist/
+*.zip
+*.koplugin.zip
+.DS_Store
+Thumbs.db
