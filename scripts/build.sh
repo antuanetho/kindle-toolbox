@@ -32,7 +32,7 @@ mkdir -p dist
 (
     cd plugins
     zip -r -q "../${SALIDA}" toolbox.koplugin \
-        -x '*.DS_Store' -x '*__MACOSX*' -x '*.lua.txt'
+        -x '*.DS_Store' -x '*__MACOSX*'
 )
 
 echo "Listo: ${SALIDA}"

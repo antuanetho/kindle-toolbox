@@ -1,6 +1,10 @@
 # Empaqueta el plugin en dist/toolbox-<version>.zip (Windows / PowerShell)
 #
-# Uso:  pwsh -File scripts/build.ps1
+# Uso:  powershell -ExecutionPolicy Bypass -File scripts/build.ps1
+#
+# No usamos Compress-Archive: en Windows PowerShell 5.1 escribe las rutas
+# internas con "\" y al descomprimir en Linux/Android eso genera archivos
+# con nombre literal. Acá forzamos "/" a mano.
 
 $ErrorActionPreference = "Stop"
 
@@ -15,14 +19,35 @@ if ($meta -match 'version\s*=\s*"([^"]+)"') {
 }
 
 New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-$salida = "dist/toolbox-$version.zip"
+$salida = Join-Path (Get-Location) "dist/toolbox-$version.zip"
 
 if (Test-Path $salida) { Remove-Item $salida -Force }
 
-# Se empaqueta la carpeta del plugin tal cual. Al descomprimir en
-# koreader/plugins/ tiene que quedar koreader/plugins/toolbox.koplugin/...
-Compress-Archive -Path "plugins/toolbox.koplugin" -DestinationPath $salida
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-Write-Host "Listo: $salida"
+$origen = (Resolve-Path "plugins").Path
+$flujo = [System.IO.File]::Create($salida)
+$zip = New-Object System.IO.Compression.ZipArchive(
+    $flujo, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+
+try {
+    Get-ChildItem -Path "plugins/toolbox.koplugin" -Recurse -File | ForEach-Object {
+        # Ruta relativa a plugins/, siempre con "/"
+        $relativa = $_.FullName.Substring($origen.Length + 1).Replace('\', '/')
+        $entrada = $zip.CreateEntry($relativa,
+            [System.IO.Compression.CompressionLevel]::Optimal)
+        $stream = $entrada.Open()
+        $bytes = [System.IO.File]::ReadAllBytes($_.FullName)
+        $stream.Write($bytes, 0, $bytes.Length)
+        $stream.Dispose()
+    }
+}
+finally {
+    $zip.Dispose()
+    $flujo.Dispose()
+}
+
+Write-Host "Listo: dist/toolbox-$version.zip"
 Write-Host ""
 Write-Host "Instalar: descomprimir en  koreader/plugins/  y reiniciar KOReader."
