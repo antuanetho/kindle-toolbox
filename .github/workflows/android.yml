@@ -28,12 +28,11 @@ jobs:
           java-version: "21"
 
       - name: SDK de Android
-        uses: android-actions/setup-android@v3
-
-      # La app compila contra la API 37.1 (la exige Compose 1.13) y usa las
-      # build-tools 36.0.0, que son las que fija AGP 9.5.3.
-      - name: Instalar plataforma y build-tools
-        run: sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
+        uses: android-actions/setup-android@v4
+        with:
+          # La app compila contra la API 37.1 (la exige Compose 1.13) y usa
+          # las build-tools 36.0.0, que son las que fija AGP 9.5.3.
+          packages: "platforms;android-37.1 build-tools;36.0.0"
 
       - name: Caché de Gradle
         uses: gradle/actions/setup-gradle@v4
