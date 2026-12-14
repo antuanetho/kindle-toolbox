@@ -16,9 +16,9 @@ Decisiones:
     para siempre cuando el usuario ya terminó de repasar.
 --]]
 
-local Device = require("device")
 local UIManager = require("ui/uimanager")
 local logger = require("logger")
+local Dispositivo = require("toolbox.dispositivo")
 local _ = require("gettext")
 
 local Servidor = {}
@@ -201,7 +201,7 @@ end
 --------------------------------------------------------------------------
 
 function Servidor:_abrirFirewall()
-    if not Device:isKindle() then
+    if not Dispositivo.esKindle() then
         return
     end
 

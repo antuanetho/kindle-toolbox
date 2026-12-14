@@ -9,11 +9,11 @@ alcanza con soltar un .lua en esa carpeta. Ver README.md.
 --]]
 
 local DataStorage = require("datastorage")
-local Device = require("device")
 local KeyValuePage = require("ui/widget/keyvaluepage")
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local Almacen = require("toolbox.almacen")
+local Dispositivo = require("toolbox.dispositivo")
 local Registro = require("toolbox.registro")
 local _ = require("gettext")
 
@@ -114,14 +114,15 @@ function Toolbox:onExit()
 end
 
 function Toolbox:acercaDe()
+    local ancho, alto = Dispositivo.pantalla()
     local pares = {
         { _("Versión"), self.version or "?" },
         { _("Herramientas"), tostring(#(self.herramientas or {})) },
-        { _("Dispositivo"), Device:model() or "?" },
-        { _("Pantalla"), string.format("%d × %d",
-            Device.screen:getWidth(), Device.screen:getHeight()) },
-        { _("Luz frontal"), Device:hasFrontlight() and _("sí") or _("no") },
-        { _("Teclado físico"), Device:hasKeys() and _("sí") or _("no") },
+        { _("Dispositivo"), Dispositivo.modelo() },
+        { _("Pantalla"), ancho and alto and string.format("%d × %d", ancho, alto)
+            or _("desconocida") },
+        { _("Luz frontal"), Dispositivo.luzFrontal() and _("sí") or _("no") },
+        { _("Teclado físico"), Dispositivo.teclado() and _("sí") or _("no") },
         { _("Carpeta del plugin"), self.raiz or "?" },
         { _("Ajustes de KOReader"), DataStorage:getSettingsDir() },
         { _("Datos de Toolbox"), Almacen.raiz() },

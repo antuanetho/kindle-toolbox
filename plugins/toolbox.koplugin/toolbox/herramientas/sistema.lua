@@ -12,6 +12,7 @@ modelo, simplemente falta esa fila.
 
 local DataStorage = require("datastorage")
 local Device = require("device")
+local Dispositivo = require("toolbox.dispositivo")
 local InfoMessage = require("ui/widget/infomessage")
 local KeyValuePage = require("ui/widget/keyvaluepage")
 local Trapper = require("ui/trapper")
@@ -46,11 +47,11 @@ function Herramienta.abrir(_ctx)
     end
 
     -- 1. Lo que se puede preguntar por API, sin shell.
-    agregar(_("Modelo"), Device:model())
-    agregar(_("Pantalla"), string.format("%d × %d px",
-        Device.screen:getWidth(), Device.screen:getHeight()))
-    agregar(_("Luz frontal"), Device:hasFrontlight() and _("sí") or _("no"))
-    agregar(_("Teclado físico"), Device:hasKeys() and _("sí") or _("no"))
+    local ancho, alto = Dispositivo.pantalla()
+    agregar(_("Modelo"), Dispositivo.modelo())
+    agregar(_("Pantalla"), ancho and alto and string.format("%d × %d px", ancho, alto))
+    agregar(_("Luz frontal"), Dispositivo.luzFrontal() and _("sí") or _("no"))
+    agregar(_("Teclado físico"), Dispositivo.teclado() and _("sí") or _("no"))
 
     local okBateria, bateria = pcall(function()
         local powerd = Device:getPowerDevice()

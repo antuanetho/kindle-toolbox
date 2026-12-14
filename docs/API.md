@@ -26,7 +26,7 @@ la red local:
   "v": 1,
   "puerto": 8899,
   "dispositivo": "KindleBasic5",
-  "version": "0.6.0"
+  "version": "0.6.1"
 }
 ```
 

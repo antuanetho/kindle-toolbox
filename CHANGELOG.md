@@ -4,6 +4,29 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.6.1] - 2026-12-14
+
+Compatibilidad con KOReader 2025/2026 y el menú Toolbox.
+
+En las versiones nuevas de KOReader (probado con `v2026.07.1`) el modelo del
+equipo dejó de ser un método y pasó a ser un campo de texto:
+`Device:model()` tiraba `attempt to call method 'model' (a string value)` y
+KOReader se cerraba con su diálogo de crash. Como ese dato lo pedía
+**Acerca de Toolbox**, fallaba cualquier entrada del menú, no una herramienta
+en particular.
+
+### Corregido
+
+- **Modelo del dispositivo** leído a través de un módulo nuevo,
+  `toolbox/dispositivo.lua`, que prueba las tres variantes conocidas
+  (`Device.model` como campo, `Device:model()` y `Device:getModel()`) y nunca
+  llama a algo que no sea función. Afecta a *Acerca de Toolbox*, a la
+  herramienta *Sistema*, al panel de Flashcards y a la respuesta de
+  descubrimiento UDP.
+- Mismo tratamiento defensivo para `hasFrontlight`, `hasKeys` e `isKindle`
+  (siguen siendo funciones en `v2026.07.1`, pero el helper tolera que alguna
+  versión las convierta en campos) y para el tamaño de pantalla.
+
 ## [0.6.0] - 2026-12-14
 
 Fase 3.1: solo el PIN y menos gasto en el lector.

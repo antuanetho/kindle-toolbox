@@ -8,10 +8,13 @@ repaso escrito de vuelta en la base de KOReader.
 Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 (Kindle, Kobo, PocketBook, Android…), no solo en el modelo de quien lo escribió.
 
-> **Estado: plugin 0.6.0 + app 0.6.0.** El plugin levanta un servidor HTTP
+> **Estado: plugin 0.6.1 + app 0.6.0.** El plugin levanta un servidor HTTP
 > mientras mirás Flashcards y se apaga solo; la app Android lo encuentra en la
 > red y **con el PIN alcanza**: no hay que escribir direcciones ni volver a
 > iniciar sesión.
+>
+> Compatible con KOReader 2025/2026: probado en `v2026.07.1`. La 0.6.1 existe
+> justamente porque ahí cambió la API del dispositivo y el menú se cerraba.
 >
 > Probado en un solo modelo (Kindle Basic 2024). Si lo probás en otro lector,
 > contá cómo fue en *Issues*.
@@ -435,6 +438,8 @@ Genera `dist/toolbox-<versión>.zip`.
 - **0.6.0** — Fase 3.1: solo el PIN, descubrimiento del lector en la red,
   sesión guardada, PIN persistente, auto-apagado a los 30 minutos y menos
   herramientas (se van Reloj, Notas y el código QR). ✅ (beta)
+- **0.6.1** — Arreglo de compatibilidad con KOReader 2025/2026: el modelo del
+  equipo pasó de método a campo y el menú Toolbox cerraba KOReader. ✅ (beta)
 - **1.0.0** — Fase 4: probar todo en hardware real, firma propia, traducción
   al inglés y lo que falte.
 

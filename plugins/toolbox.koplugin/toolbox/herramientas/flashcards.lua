@@ -12,7 +12,6 @@ Solo lectura sobre la base de vocabulario. El progreso de repaso se guarda
 en un JSON propio, aparte.
 --]]
 
-local Device = require("device")
 local KeyValuePage = require("ui/widget/keyvaluepage")
 local NetworkMgr = require("ui/network/manager")
 local UIManager = require("ui/uimanager")
@@ -20,6 +19,7 @@ local json = require("json")
 local Almacen = require("toolbox.almacen")
 local Descubrimiento = require("toolbox.descubrimiento")
 local Diccionario = require("toolbox.diccionario")
+local Dispositivo = require("toolbox.dispositivo")
 local Red = require("toolbox.red")
 local Repaso = require("toolbox.repaso")
 local Servidor = require("toolbox.servidor")
@@ -113,7 +113,7 @@ local function construirRutas(ctx)
             return 200, "json", json.encode({
                 nombre = "Toolbox",
                 version = ctx.version,
-                dispositivo = Device:model(),
+                dispositivo = Dispositivo.modelo(),
                 palabras = Vocabulario.contar(),
                 servidor = ctx.servidor.puerto,
             })
@@ -283,7 +283,7 @@ local function iniciar(ctx)
             raizWeb = ctx.raiz .. "/toolbox/web",
             descubrimiento = Descubrimiento:new{
                 puertoHttp = PUERTO,
-                dispositivo = Device:model(),
+                dispositivo = Dispositivo.modelo(),
                 version = ctx.version,
             },
         }

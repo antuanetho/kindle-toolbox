@@ -13,6 +13,6 @@ local _ = require("gettext")
 return {
     fullname = _("Toolbox"),
     description = _([[Repaso del vocabulario del Kindle desde el celular.]]),
-    version = "0.6.0",
+    version = "0.6.1",
     author = "antuanetho",
 }
