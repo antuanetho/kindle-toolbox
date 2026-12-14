@@ -8,6 +8,40 @@ inventa endpoints propios.
 http://<ip-del-kindle>:8899
 ```
 
+## Descubrimiento
+
+La app nativa no sabe en qué IP está el lector, así que lo pregunta por UDP en
+la red local:
+
+| | |
+|---|---|
+| Puerto | `8898/udp` |
+| Consulta | `TOOLBOX?1` (texto plano, 9 bytes) |
+| Destino | `255.255.255.255` y/o la difusión de la subred (`192.168.1.255`) |
+| Respuesta | JSON, al puerto de origen del pedido |
+
+```json
+{
+  "app": "toolbox",
+  "v": 1,
+  "puerto": 8899,
+  "dispositivo": "KindleBasic5",
+  "version": "0.6.0"
+}
+```
+
+- `v` es la versión del protocolo, no la del plugin: hoy siempre `1`. Un
+  cliente que no la entienda debe ignorar la respuesta.
+- **La IP del lector no va en el JSON.** El cliente tiene que quedarse con la
+  dirección de origen del paquete: es lo único que no se puede falsificar
+  escribiéndolo en el contenido.
+- Si la consulta no es exactamente `TOOLBOX?1`, el plugin no contesta nada.
+- **El PIN no viaja por acá.** Saber dónde está el lector no da acceso al
+  vocabulario: sin `X-Pin` todo `/api/` sigue devolviendo 401.
+- El descubrimiento escucha solo mientras el servidor HTTP está encendido y se
+  apaga con él.
+- En Kindle, el puerto UDP se abre en `iptables` junto con el TCP.
+
 ## Autenticación
 
 Todo lo que esté bajo `/api/` exige el PIN de 6 dígitos que muestra la
@@ -15,6 +49,10 @@ pantalla del Kindle. Se pasa de dos formas:
 
 - Query: `?pin=123456`
 - Header: `X-Pin: 123456`
+
+El PIN es estable: se genera la primera vez y queda en `toolbox/ajustes.json`.
+Desde el panel se puede rotar (**Cambiar PIN**), y al hacerlo la app lo pide
+una vez más.
 
 Sin PIN válido, la respuesta es:
 
@@ -28,8 +66,9 @@ Content-Type: application/json
 El cascarón de la app (`/`, `/index.html`) se sirve **sin** PIN: no contiene
 datos, solo el HTML.
 
-El servidor se enciende y se apaga a mano desde el Kindle. No hay daemon:
-si el equipo se suspende, el servidor se detiene.
+El servidor se enciende desde el Kindle y se apaga al suspender, al entrar en
+standby, al salir de KOReader, a mano desde el panel, o **solo a los 30 minutos
+sin pedidos**. No hay daemon.
 
 ---
 
@@ -262,12 +301,14 @@ conservan los últimos 5). Si no se puede respaldar, no se escribe.
 - **`POST /api/progreso` es el único endpoint con efectos persistentes en
   KOReader.** Todo lo demás es de solo lectura. Si el cliente quiere ser
   conservador, puede ofrecer un modo "solo repasar" y no llamarlo.
-- **Descubrimiento**: por ahora no hay mDNS. La IP y el PIN se leen de la
-  pantalla del Kindle. Se puede agregar `_toolbox._tcp` más adelante.
+- **Descubrimiento**: por UDP en el puerto 8898, sin mDNS ni dependencias (ver
+  [Descubrimiento](#descubrimiento)). El PIN sigue siendo obligatorio para
+  cualquier dato.
 - **Sin HTTPS**: es HTTP plano en la red local. No transmite contraseñas
   ni datos sensibles, pero tampoco lo uses fuera de tu casa.
 - **Sin keep-alive**: cada pedido abre y cierra conexión (`Connection: close`).
   Con `OkHttp` es transparente.
 - **Sin CORS**: la app nativa no lo necesita. Si algún día se sirve una web
   desde otro origen, hay que agregar los headers.
-- El PIN se puede guardar entre sesiones: sobrevive mientras el plugin viva.
+- El PIN se guarda en `toolbox/ajustes.json`: sobrevive a reinicios y
+  suspensiones del lector, y a la app le alcanza con recordarlo una vez.

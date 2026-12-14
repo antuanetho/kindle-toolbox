@@ -10,6 +10,7 @@ import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
@@ -33,24 +34,47 @@ data class EstadoRepaso(
  * PIN -> inicio -> repaso -> fin, mazo mezclado, definición al dar vuelta y
  * respuesta que se manda sin bloquear el repaso.
  *
- * La única diferencia de fondo es que acá también hace falta la dirección del
- * Kindle: un navegador la sabe por la URL, una app nativa no.
+ * Lo único que la web no tenía que resolver es dónde está el Kindle: la app lo
+ * busca sola en la red (ver [Descubrimiento]) y, una vez que el PIN validó, lo
+ * recuerda. A partir de ahí el usuario no vuelve a escribir ni la dirección ni
+ * el PIN.
  */
 class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("toolbox", Context.MODE_PRIVATE)
     private var red = Red()
+    private var busqueda: Job? = null
 
     var pantalla by mutableStateOf(Pantalla.PIN)
         private set
 
-    var direccion by mutableStateOf(prefs.getString(CLAVE_DIRECCION, "").orEmpty())
+    /** Kindle encontrado ahora o recordado de la última vez. */
+    var kindle by mutableStateOf<Kindle?>(null)
+        private set
+
+    /** Hay una búsqueda en la red en curso. */
+    var buscando by mutableStateOf(false)
+        private set
+
+    /** Se está validando el PIN contra el Kindle. */
+    var conectando by mutableStateOf(false)
+        private set
+
+    /** Android 17+ exige permiso de red local; acá se recuerda si lo negó. */
+    var permisoDenegado by mutableStateOf(false)
         private set
 
     var pin by mutableStateOf("")
         private set
 
     var errorPin by mutableStateOf<String?>(null)
+        private set
+
+    var errorConexion by mutableStateOf<String?>(null)
+        private set
+
+    /** Dirección escrita a mano, solo si el router bloquea la búsqueda. */
+    var direccionManual by mutableStateOf("")
         private set
 
     var errorDireccion by mutableStateOf<String?>(null)
@@ -73,81 +97,171 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     init {
-        reanudarSesion()
+        recordarSesion()
     }
 
-    // --- sesión ---------------------------------------------------------
+    // --- arranque y sesión -----------------------------------------------
 
     /**
-     * Si hay dirección y PIN guardados, se entra directo. Es el equivalente
-     * del `localStorage` de la web, con una diferencia: acá los dos hacen
-     * falta, y si el Kindle cambió de PIN la primera lectura lo va a detectar.
+     * Recupera el PIN y el último Kindle sin tocar la red. La conexión la
+     * dispara [permisoRed], cuando ya se sabe si hay permiso de red local.
      */
-    private fun reanudarSesion() {
-        val guardada = prefs.getString(CLAVE_DIRECCION, null) ?: return
-        val pinGuardado = prefs.getString(CLAVE_PIN, null) ?: return
-        if (pinGuardado.length != 6 || normalizarDireccion(guardada) == null) {
+    private fun recordarSesion() {
+        val pinGuardado = prefs.getString(CLAVE_PIN, null)
+        if (pinGuardado == null || pinGuardado.length != 6) {
+            return
+        }
+        pin = pinGuardado
+
+        val host = prefs.getString(CLAVE_HOST, null) ?: return
+        kindle = Kindle(
+            host = host,
+            puerto = prefs.getInt(CLAVE_PUERTO, 8899),
+            dispositivo = prefs.getString(CLAVE_DISPOSITIVO, null),
+        )
+    }
+
+    /**
+     * Se llama al abrir la actividad y cuando el usuario responde el diálogo
+     * del permiso de red local (obligatorio desde Android 17).
+     *
+     * Si ya hay sesión guardada, entra directo; si no, busca el Kindle.
+     */
+    fun permisoRed(concedido: Boolean) {
+        if (!concedido) {
+            permisoDenegado = true
+            buscando = false
+            return
+        }
+        permisoDenegado = false
+
+        // Una rotación o una vuelta desde segundo plano no interrumpe la ronda.
+        if (pantalla != Pantalla.PIN || buscando || conectando) {
             return
         }
 
-        direccion = guardada
-        pin = pinGuardado
-        conectar(avisar = false)
-    }
-
-    fun cambiarDireccion(texto: String) {
-        direccion = texto
-        errorDireccion = null
-
-        // Si pegó la URL completa del panel del Kindle, el PIN viene adentro.
-        pinDeUrl(texto)?.let {
-            pin = it
-            errorPin = null
+        if (pin.length == 6 && kindle != null) {
+            conectar(avisar401 = false, reintentar = true)
+        } else {
+            buscar()
         }
     }
 
-    fun cambiarPin(texto: String) {
-        pin = texto.filter { it.isDigit() }.take(6)
-        errorPin = null
+    /**
+     * Difunde la consulta de descubrimiento y, si encuentra el Kindle, se
+     * conecta sola cuando ya hay un PIN (guardado o escrito).
+     */
+    fun buscar() {
+        busqueda?.cancel()
+        buscando = true
+        errorConexion = null
+
+        busqueda = viewModelScope.launch {
+            val encontrado = withContext(Dispatchers.IO) { Descubrimiento.buscar() }
+            buscando = false
+
+            if (encontrado == null) {
+                errorConexion = if (permisoDenegado) {
+                    "Toolbox necesita permiso para usar la red local."
+                } else {
+                    "No encontré el Kindle. Revisá que esté en la misma red WiFi " +
+                        "y que Flashcards esté abierto en el lector."
+                }
+                return@launch
+            }
+
+            kindle = encontrado
+            if (pin.length == 6 && pantalla != Pantalla.REPASO) {
+                conectar(avisar401 = false, reintentar = false)
+            }
+        }
     }
 
-    fun conectar(avisar: Boolean = true) {
+    fun escribirPin(texto: String) {
+        pin = texto.filter { it.isDigit() }.take(6)
+        errorPin = null
+
+        // Al sexto dígito no queda nada más que hacer: se entra solo.
+        if (pin.length == 6 && kindle != null && !buscando && !conectando) {
+            conectar(avisar401 = true, reintentar = false)
+        }
+    }
+
+    /**
+     * Valida el PIN leyendo el mazo. Mientras tanto se queda en la pantalla de
+     * conexión, así no se muestra un inicio vacío si el Kindle no responde.
+     */
+    fun conectar(avisar401: Boolean = true, reintentar: Boolean = true) {
+        if (conectando) {
+            return
+        }
         if (pin.length != 6) {
             errorPin = "El PIN tiene 6 dígitos."
             return
         }
 
-        val destino = normalizarDireccion(direccion)
+        val destino = kindle
         if (destino == null) {
-            errorDireccion = "Escribí la dirección que muestra la pantalla del Kindle."
+            errorConexion = "Todavía no encontré el Kindle. Buscando…"
+            buscar()
             return
         }
 
-        direccion = destino.texto
-        errorPin = null
-        errorDireccion = null
         red = Red().apply { base = destino.base }
+        errorPin = null
+        errorConexion = null
+        conectando = true
 
-        prefs.edit {
-            putString(CLAVE_DIRECCION, destino.texto)
-            putString(CLAVE_PIN, pin)
+        viewModelScope.launch {
+            try {
+                val mazo = conIo { red.mazo(pin, soloPendientes = false) }
+                guardarSesion(destino, pin)
+                total = mazo.total
+                resumen = resumenDe(mazo.total)
+                pantalla = Pantalla.INICIO
+            } catch (e: ErrorRed.Pin) {
+                sesionVencida(avisar = avisar401)
+            } catch (e: Exception) {
+                errorConexion = "El Kindle no responde. Revisá que Flashcards siga abierto."
+                if (reintentar) {
+                    // La IP pudo cambiar por DHCP: una búsqueda más y listo.
+                    buscar()
+                }
+            } finally {
+                conectando = false
+            }
         }
-
-        cargarInicio(avisar401 = avisar)
     }
 
-    /** "Cambiar de Kindle": se pide el PIN otra vez y se olvida el guardado. */
+    /**
+     * "Cambiar de Kindle": olvida la sesión, pide el PIN de nuevo y vuelve a
+     * buscar en la red. Es lo que hay que tocar si se rotó el PIN desde el
+     * panel del lector.
+     */
     fun pedirPin() {
+        busqueda?.cancel()
         pantalla = Pantalla.PIN
         pin = ""
+        kindle = null
         errorPin = null
+        errorConexion = null
+        direccionManual = ""
         errorDireccion = null
-        prefs.edit { remove(CLAVE_PIN) }
+        prefs.edit {
+            remove(CLAVE_PIN)
+            remove(CLAVE_HOST)
+            remove(CLAVE_PUERTO)
+            remove(CLAVE_DISPOSITIVO)
+        }
+        buscar()
     }
 
     private fun sesionVencida(avisar: Boolean) {
         pantalla = Pantalla.PIN
         pin = ""
+        conectando = false
+        buscando = false
+        errorConexion = null
         errorPin = if (avisar) {
             "El PIN no es válido. Mirá el que muestra el Kindle."
         } else {
@@ -158,7 +272,43 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit { remove(CLAVE_PIN) }
     }
 
-    // --- inicio ---------------------------------------------------------
+    private fun guardarSesion(destino: Kindle, conPin: String) {
+        kindle = destino
+        prefs.edit {
+            putString(CLAVE_HOST, destino.host)
+            putInt(CLAVE_PUERTO, destino.puerto)
+            putString(CLAVE_PIN, conPin)
+            putString(CLAVE_DISPOSITIVO, destino.dispositivo)
+        }
+    }
+
+    // --- dirección a mano -------------------------------------------------
+
+    fun cambiarDireccion(texto: String) {
+        direccionManual = texto
+        errorDireccion = null
+
+        // Si pegó la URL completa del panel del Kindle, el PIN viene adentro.
+        pinDeUrl(texto)?.let {
+            pin = it
+            errorPin = null
+        }
+    }
+
+    fun conectarManual() {
+        val destino = normalizarDireccion(direccionManual)
+        if (destino == null) {
+            errorDireccion = "Escribí la dirección que muestra la pantalla del Kindle."
+            return
+        }
+
+        direccionManual = destino.texto
+        errorDireccion = null
+        kindle = Kindle(destino.host, destino.puerto, dispositivo = null)
+        conectar()
+    }
+
+    // --- inicio -----------------------------------------------------------
 
     fun cargarInicio(avisar401: Boolean = true) {
         pantalla = Pantalla.INICIO
@@ -169,15 +319,16 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val mazo = conIo { red.mazo(pin, soloPendientes = false) }
                 total = mazo.total
-                resumen = when (mazo.total) {
-                    0 -> "No hay palabras guardadas todavía."
-                    1 -> "Hay 1 palabra guardada."
-                    else -> "Hay ${mazo.total} palabras guardadas."
-                }
+                resumen = resumenDe(mazo.total)
             } catch (e: ErrorRed.Pin) {
                 sesionVencida(avisar401)
             } catch (e: Exception) {
+                // El servidor se apaga solo a los 30 minutos sin uso. El PIN
+                // guardado sigue sirviendo: se busca el Kindle de nuevo y se
+                // entra sin escribirlo.
                 resumen = "No se pudo leer el vocabulario."
+                pantalla = Pantalla.PIN
+                buscar()
             }
         }
     }
@@ -220,7 +371,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         empezar()
     }
 
-    // --- repaso ---------------------------------------------------------
+    // --- repaso -----------------------------------------------------------
 
     fun voltear() {
         if (pantalla != Pantalla.REPASO) {
@@ -320,6 +471,12 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         repaso = repaso.copy(cartas = lista)
     }
 
+    private fun resumenDe(cantidad: Int): String = when (cantidad) {
+        0 -> "No hay palabras guardadas todavía."
+        1 -> "Hay 1 palabra guardada."
+        else -> "Hay $cantidad palabras guardadas."
+    }
+
     /**
      * Fisher-Yates, igual que la web. El mazo del Kindle viene ordenado por
      * fecha de vencimiento y repasar siempre en el mismo orden sería una
@@ -339,7 +496,9 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun <T> conIo(bloque: () -> T): T = withContext(Dispatchers.IO) { bloque() }
 
     private companion object {
-        const val CLAVE_DIRECCION = "direccion"
+        const val CLAVE_HOST = "host"
+        const val CLAVE_PUERTO = "puerto"
         const val CLAVE_PIN = "pin"
+        const val CLAVE_DISPOSITIVO = "dispositivo"
     }
 }

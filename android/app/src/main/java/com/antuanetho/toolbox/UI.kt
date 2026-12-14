@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,16 +28,25 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontStyle
@@ -74,7 +84,7 @@ private val Esquema = androidx.compose.material3.lightColorScheme(
 )
 
 @Composable
-fun ToolboxApp(vm: RepasoViewModel) {
+fun ToolboxApp(vm: RepasoViewModel, pedirPermisoRed: () -> Unit) {
     MaterialTheme(colorScheme = Esquema) {
         Surface(modifier = Modifier.fillMaxSize(), color = Fondo) {
             Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -85,7 +95,7 @@ fun ToolboxApp(vm: RepasoViewModel) {
                 }
 
                 when (vm.pantalla) {
-                    Pantalla.PIN -> PantallaPin(vm)
+                    Pantalla.PIN -> PantallaPin(vm, pedirPermisoRed)
                     Pantalla.INICIO -> PantallaInicio(vm)
                     Pantalla.REPASO -> PantallaRepaso(vm)
                     Pantalla.FIN -> PantallaFin(vm)
@@ -98,7 +108,14 @@ fun ToolboxApp(vm: RepasoViewModel) {
 // --- 1. conectar ---------------------------------------------------------
 
 @Composable
-private fun PantallaPin(vm: RepasoViewModel) {
+private fun PantallaPin(vm: RepasoViewModel, pedirPermiso: () -> Unit) {
+    // La dirección manual queda escondida: el camino normal es solo el PIN.
+    var manual by rememberSaveable { mutableStateOf(false) }
+    val foco = remember { FocusRequester() }
+
+    // El PIN es lo único que hay que escribir: el cursor ya está puesto.
+    LaunchedEffect(Unit) { foco.requestFocus() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -108,31 +125,17 @@ private fun PantallaPin(vm: RepasoViewModel) {
     ) {
         Spacer(Modifier.height(40.dp))
         Titulo("Conectar")
-        Texto("Escribí el PIN de 6 dígitos que muestra la pantalla del Kindle.")
 
-        OutlinedTextField(
-            value = vm.direccion,
-            onValueChange = vm::cambiarDireccion,
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text("Dirección del Kindle") },
-            placeholder = { Text("192.168.1.20:8899") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri,
-                imeAction = ImeAction.Next,
-            ),
-            shape = FormaBoton,
-            colors = coloresDeCampo(),
-            isError = vm.errorDireccion != null,
-        )
-        vm.errorDireccion?.let { TextoError(it) }
+        EstadoBusqueda(vm, pedirPermiso)
 
         OutlinedTextField(
             value = vm.pin,
-            onValueChange = vm::cambiarPin,
-            modifier = Modifier.fillMaxWidth(),
+            onValueChange = vm::escribirPin,
+            modifier = Modifier.fillMaxWidth().focusRequester(foco),
+            label = { Text("PIN del Kindle") },
             placeholder = { Text("000000") },
             singleLine = true,
+            enabled = !vm.conectando,
             textStyle = MaterialTheme.typography.titleLarge.copy(
                 textAlign = TextAlign.Center,
                 letterSpacing = 8.sp,
@@ -148,14 +151,111 @@ private fun PantallaPin(vm: RepasoViewModel) {
         )
         vm.errorPin?.let { TextoError(it) }
 
-        Boton("Entrar", onClick = vm::conectar)
+        Boton(
+            texto = if (vm.conectando) "Conectando…" else "Entrar",
+            habilitado = vm.pin.length == 6 && !vm.conectando,
+            onClick = { vm.conectar() },
+        )
 
         Texto(
-            "La dirección y el PIN aparecen al abrir Flashcards en el Kindle. " +
-                "También podés pegar la dirección completa: el PIN se completa solo.",
+            "El PIN aparece al abrir Flashcards en el Kindle. La dirección se " +
+                "busca sola: los dos tienen que estar en la misma red WiFi.",
             tamano = 13.sp,
         )
+
+        if (manual) {
+            OutlinedTextField(
+                value = vm.direccionManual,
+                onValueChange = vm::cambiarDireccion,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Dirección del Kindle") },
+                placeholder = { Text("192.168.1.20:8899") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { vm.conectarManual() }),
+                shape = FormaBoton,
+                colors = coloresDeCampo(),
+                isError = vm.errorDireccion != null,
+            )
+            vm.errorDireccion?.let { TextoError(it) }
+            BotonSecundario("Usar esta dirección", onClick = vm::conectarManual)
+        }
+
+        TextButton(onClick = { manual = !manual }) {
+            Text(
+                text = if (manual) {
+                    "Ocultar la dirección manual"
+                } else {
+                    "Escribir la dirección a mano"
+                },
+                fontSize = 14.sp,
+                color = Tenue,
+            )
+        }
+
         Spacer(Modifier.height(40.dp))
+    }
+}
+
+/**
+ * Lo que está pasando en la red, en una línea: buscando, conectando, listo o
+ * el motivo por el que no se encontró el lector.
+ */
+@Composable
+private fun EstadoBusqueda(vm: RepasoViewModel, pedirPermiso: () -> Unit) {
+    if (vm.permisoDenegado) {
+        TextoError(
+            "Android bloqueó el acceso a la red local y sin eso Toolbox no " +
+                "puede encontrar el Kindle. Concedé el permiso (Dispositivos " +
+                "cercanos) o tocá el botón.",
+        )
+        BotonSecundario("Permitir acceso a la red", onClick = pedirPermiso)
+        return
+    }
+
+    if (vm.buscando) {
+        FilaBusqueda("Buscando el Kindle en la red…")
+        return
+    }
+
+    if (vm.conectando) {
+        FilaBusqueda("Conectando con el Kindle…")
+        return
+    }
+
+    val error = vm.errorConexion
+    if (error != null) {
+        TextoError(error)
+        BotonSecundario("Buscar de nuevo", onClick = vm::buscar)
+        return
+    }
+
+    val kindle = vm.kindle
+    if (kindle != null) {
+        val nombre = kindle.dispositivo ?: "Kindle"
+        Texto("Encontrado: $nombre · ${kindle.texto}", tamano = 14.sp)
+        return
+    }
+
+    // Primer instante, antes de que arranque la búsqueda o el permiso.
+    FilaBusqueda("Buscando el Kindle en la red…")
+}
+
+@Composable
+private fun FilaBusqueda(texto: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(18.dp),
+            strokeWidth = 2.dp,
+            color = Acento,
+        )
+        Texto(texto, tamano = 14.sp)
     }
 }
 
@@ -172,7 +272,10 @@ private fun PantallaInicio(vm: RepasoViewModel) {
         ) {
             Titulo("Flashcards")
             Texto(vm.resumen)
-            Texto(vm.direccion, tamano = 13.sp)
+            vm.kindle?.let { kindle ->
+                val nombre = kindle.dispositivo ?: "Kindle"
+                Texto("$nombre · ${kindle.texto}", tamano = 13.sp)
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

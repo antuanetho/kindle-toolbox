@@ -4,6 +4,49 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.6.0] - 2026-12-14
+
+Fase 3.1: solo el PIN y menos gasto en el lector.
+
+La app ya no pregunta la dirección: descubre el Kindle en la red local. La
+sesión queda guardada, así que el PIN se escribe una sola vez. El servidor del
+lector se apaga solo a los 30 minutos sin pedidos, y de la caja de herramientas
+quedan solo las que se usan.
+
+### Agregado
+
+- **Descubrimiento por UDP** (puerto 8898): el plugin responde `TOOLBOX?1` con
+  el puerto HTTP, el modelo y la versión. El PIN nunca viaja en esa respuesta.
+- La app encuentra el lector sola y entra al completar el sexto dígito.
+- **Permiso `ACCESS_LOCAL_NETWORK`**: Android 17 (API 37) lo exige para
+  hablar con la red local. Se pide al primer arranque y se explica si se niega.
+- **Auto-apagado del servidor** a los 30 minutos sin pedidos, además del
+  apagado al suspender, entrar en standby o salir de KOReader.
+- Salida de emergencia **Escribir la dirección a mano**, para redes que
+  bloquean la difusión.
+
+### Cambiado
+
+- El **PIN es persistente**: se guarda en `toolbox/ajustes.json` y se rota
+  desde el panel. Antes cambiaba en cada arranque del servidor y había que
+  volver a escribirlo.
+- La app guarda host, puerto y PIN: reabrir no pide nada, aunque el lector se
+  haya suspendido. Si el DHCP le dio otra IP al Kindle, la app lo redescubre.
+- Gradle 9.9.4.
+
+### Eliminado
+
+- Herramientas **Reloj** y **Notas**.
+- **Código QR** del panel de Flashcards (la app va sola; la dirección sigue
+  visible para el navegador).
+
+### Notas
+
+- Tradeoff del auto-apagado: para reconectar después de media hora hay que
+  reabrir Flashcards, pero **no** reescribir el PIN.
+- 24 pruebas unitarias y `lintDebug` sin avisos. El APK sigue siendo de
+  depuración y todavía no se probó en un teléfono real.
+
 ## [0.5.0] - 2026-12-13
 
 Fase 3: la app Android.

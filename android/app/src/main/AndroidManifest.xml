@@ -4,6 +4,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Android 17 (API 37) exige este permiso para hablar con la red local:
+         sin él no se puede descubrir el Kindle ni conectarse a su HTTP. En
+         versiones anteriores el sistema lo ignora y basta con INTERNET. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
     <!-- allowBackup=false a propósito: en SharedPreferences queda el PIN del
          Kindle. No queremos que viaje a una copia en la nube. Por eso tampoco
          hacen falta las reglas de extracción de Android 12+. -->

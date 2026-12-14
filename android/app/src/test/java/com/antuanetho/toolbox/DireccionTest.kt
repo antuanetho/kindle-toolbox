@@ -5,9 +5,10 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * La dirección es lo único que la web no necesitaba: el navegador ya sabía a
- * qué servidor hablar. Acá la escribe el usuario, así que conviene que tolere
- * lo que copia del panel del Kindle y que rechace lo que no es una dirección.
+ * La dirección ya no se escribe en el camino normal: la app descubre el Kindle
+ * sola. Queda como salida de emergencia para redes donde el router filtra la
+ * difusión, así que conviene que tolere lo que copia del panel del lector y
+ * que rechace lo que no es una dirección.
  */
 class DireccionTest {
 

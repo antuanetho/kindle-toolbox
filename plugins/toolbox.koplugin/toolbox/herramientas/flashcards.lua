@@ -15,10 +15,10 @@ en un JSON propio, aparte.
 local Device = require("device")
 local KeyValuePage = require("ui/widget/keyvaluepage")
 local NetworkMgr = require("ui/network/manager")
-local QRMessage = require("ui/widget/qrmessage")
 local UIManager = require("ui/uimanager")
 local json = require("json")
 local Almacen = require("toolbox.almacen")
+local Descubrimiento = require("toolbox.descubrimiento")
 local Diccionario = require("toolbox.diccionario")
 local Red = require("toolbox.red")
 local Repaso = require("toolbox.repaso")
@@ -29,6 +29,7 @@ local _ = require("gettext")
 
 local PUERTO = 8899
 local ARCHIVO_PROGRESO = "progreso.json"
+local ARCHIVO_AJUSTES = "ajustes.json"
 
 local Herramienta = {
     id = "flashcards",
@@ -55,6 +56,51 @@ end
 
 local function guardarProgreso(datos)
     Almacen.escribir(Almacen.ruta(ARCHIVO_PROGRESO), json.encode(datos))
+end
+
+--------------------------------------------------------------------------
+-- Ajustes (el PIN se guarda entre sesiones)
+--------------------------------------------------------------------------
+
+local function leerAjustes()
+    local texto = Almacen.leer(Almacen.ruta(ARCHIVO_AJUSTES))
+    if not texto then
+        return {}
+    end
+    local ok, datos = pcall(json.decode, texto)
+    if not ok or type(datos) ~= "table" then
+        return {}
+    end
+    return datos
+end
+
+--[[--
+El PIN se genera una sola vez y queda en toolbox/ajustes.json.
+
+Antes cambiaba en cada arranque del servidor, y eso obligaba a escribir el PIN
+de nuevo en la app cada vez. Ahora la app guarda la sesión y sigue entrando
+después de que el lector se suspenda o se reinicie. Se puede rotar desde el
+panel cuando quieras.
+--]]
+local function guardarAjustes(ajustes)
+    return Almacen.escribir(Almacen.ruta(ARCHIVO_AJUSTES), json.encode(ajustes))
+end
+
+local function pinGuardado()
+    local pin = leerAjustes().pin
+    if type(pin) == "string" and pin:match("^%d%d%d%d%d%d$") then
+        return pin
+    end
+    return nil
+end
+
+local function nuevoPin()
+    math.randomseed(os.time())
+    local pin = string.format("%06d", math.random(0, 999999))
+    local ajustes = leerAjustes()
+    ajustes.pin = pin
+    guardarAjustes(ajustes)
+    return pin
 end
 
 --------------------------------------------------------------------------
@@ -178,12 +224,6 @@ end
 -- Pantalla
 --------------------------------------------------------------------------
 
-local function mostrarQR(url)
-    UIManager:show(QRMessage:new{
-        text = url,
-    })
-end
-
 local function mostrarPanel(ctx)
     local url = ctx.servidor:url()
     local panel
@@ -193,20 +233,25 @@ local function mostrarPanel(ctx)
     panel = KeyValuePage:new{
         title = _("Flashcards en el celular"),
         kv_pairs = {
-            { _("Abrí esta dirección"), url },
-            { _("PIN"), ctx.servidor.pin },
+            { _("PIN para la app"), ctx.servidor.pin },
+            { _("Abrir en el navegador"), url },
             { _("Palabras guardadas"), tostring(Vocabulario.contar()) },
             { _("Diccionario"), Diccionario.disponible() and _("disponible") or _("no instalado") },
             { _("Repaso guardado en el Kindle"), estadoRepaso },
-            { _("Código QR"), _("tocar para ampliar"), callback = function()
-                mostrarQR(url)
-            end },
+            { _("Se detiene solo"), _("a los 30 min sin uso o al suspender") },
             { _("Activar/desactivar escritura"), Repaso.habilitado() and _("activada") or _("desactivada"),
               callback = function()
                 local ahora = Repaso.alternar()
                 UIManager:close(panel)
                 UI.aviso(ahora and _("Toolbox escribirá el repaso en el Kindle.")
                     or _("Toolbox ya no escribirá en la base del vocabulario."))
+            end },
+            { _("Cambiar PIN"), _("tocar"), callback = function()
+                local pin = nuevoPin()
+                ctx.servidor.pin = pin
+                UIManager:close(panel)
+                UI.aviso(_("PIN nuevo: ") .. pin .. "\n" ..
+                    _("La app va a pedirlo una vez más."))
             end },
             { _("Vaciar caché de definiciones"), _("tocar"), callback = function()
                 Diccionario.vaciarCache()
@@ -232,11 +277,15 @@ local function iniciar(ctx)
     end
 
     if not ctx.servidor then
-        math.randomseed(os.time())
         ctx.servidor = Servidor:new{
             puerto = PUERTO,
-            pin = string.format("%06d", math.random(0, 999999)),
+            pin = pinGuardado() or nuevoPin(),
             raizWeb = ctx.raiz .. "/toolbox/web",
+            descubrimiento = Descubrimiento:new{
+                puertoHttp = PUERTO,
+                dispositivo = Device:model(),
+                version = ctx.version,
+            },
         }
         ctx.servidor.rutas = construirRutas(ctx)
     end

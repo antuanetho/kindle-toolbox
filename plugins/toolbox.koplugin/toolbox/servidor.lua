@@ -9,8 +9,11 @@ Decisiones:
   * Una conexión por pedido (`Connection: close`). Simple y suficiente.
   * El cascarón web (index.html) se sirve sin PIN: no tiene datos adentro.
   * Todo lo que esté bajo /api/ exige PIN, por query (`?pin=`) o header.
-  * En Kindle hay que abrir el puerto en iptables; si no, la conexión
+  * En Kindle hay que abrir los puertos en iptables; si no, la conexión
     entrante se descarta sin aviso.
+  * Si pasan 30 minutos sin ningún pedido, el servidor se detiene solo. Es la
+    única forma de no dejar la radio WiFi y el bucle de UIManager trabajando
+    para siempre cuando el usuario ya terminó de repasar.
 --]]
 
 local Device = require("device")
@@ -26,6 +29,9 @@ local TIPOS = {
     json = "application/json; charset=utf-8",
     texto = "text/plain; charset=utf-8",
 }
+
+-- Sin pedidos en este tiempo, el servidor se apaga solo.
+local INACTIVIDAD = 30 * 60
 
 local RAZONES = {
     [200] = "OK",
@@ -53,6 +59,7 @@ function Servidor:new(opciones)
     instancia.pin = o.pin or "000000"
     instancia.rutas = o.rutas or {}
     instancia.raizWeb = o.raizWeb
+    instancia.descubrimiento = o.descubrimiento
     instancia.ip = nil
     instancia.activa = false
     return instancia
@@ -100,7 +107,25 @@ function Servidor:iniciar()
     end
     self.consulta = consulta
 
+    -- El descubrimiento es opcional: si el puerto UDP está ocupado o KOReader
+    -- no trae LuaSocket, el servidor HTTP tiene que seguir funcionando igual.
+    if self.descubrimiento then
+        local okDesc, errDesc = self.descubrimiento:iniciar()
+        if okDesc then
+            local okZ, consultaDesc = pcall(UIManager.insertZMQ, UIManager, self.descubrimiento)
+            if okZ then
+                self.consultaDescubrimiento = consultaDesc
+            else
+                self.descubrimiento:detener()
+                logger.warn("Toolbox: no se pudo registrar el descubrimiento", consultaDesc)
+            end
+        else
+            logger.warn("Toolbox: no se pudo iniciar el descubrimiento", errDesc)
+        end
+    end
+
     self.activa = true
+    self:_programarApagado()
     logger.info("Toolbox: servidor escuchando en el puerto " .. self.puerto)
     return true
 end
@@ -116,6 +141,16 @@ end
 
 function Servidor:_apagar()
     self:_cerrarFirewall()
+    self:_cancelarApagado()
+
+    if self.consultaDescubrimiento then
+        pcall(UIManager.removeZMQ, UIManager, self.consultaDescubrimiento)
+        self.consultaDescubrimiento = nil
+    end
+
+    if self.descubrimiento then
+        self.descubrimiento:detener()
+    end
 
     if self.consulta then
         pcall(UIManager.removeZMQ, UIManager, self.consulta)
@@ -126,6 +161,39 @@ function Servidor:_apagar()
         pcall(self.socket.stop, self.socket)
         self.socket = nil
     end
+end
+
+--[[--
+Un pedido reinicia la cuenta. Si nadie habla con el servidor en 30 minutos,
+se apaga solo. No interrumpe una ronda: mientras el celular repasa hay
+pedidos cada pocos segundos.
+
+`UIManager:scheduleIn` no devuelve nada y `unschedule` espera la función, así
+que guardamos la función misma: reprogramar es cancelar la anterior y agendar
+otra. Si no, el primer temporizador apagaría el servidor 30 minutos después
+del primer pedido, aunque siguieran llegando.
+--]]
+function Servidor:_cancelarApagado()
+    if self.temporizador then
+        pcall(UIManager.unschedule, UIManager, self.temporizador)
+        self.temporizador = nil
+    end
+end
+
+function Servidor:_programarApagado()
+    self:_cancelarApagado()
+
+    local function alVencer()
+        self.temporizador = nil
+        if not self.activa then
+            return
+        end
+        logger.info("Toolbox: sin actividad, servidor detenido")
+        self:detener()
+    end
+
+    self.temporizador = alVencer
+    UIManager:scheduleIn(INACTIVIDAD, alVencer)
 end
 
 --------------------------------------------------------------------------
@@ -144,6 +212,16 @@ function Servidor:_abrirFirewall()
         "iptables -A OUTPUT -p tcp --sport %d -m conntrack --ctstate ESTABLISHED -j ACCEPT",
         self.puerto))
 
+    -- El descubrimiento de la app también necesita su puerto UDP. Acá no se
+    -- usa conntrack: la respuesta a una difusión no siempre queda como
+    -- ESTABLISHED y el celular se quedaría sin respuesta.
+    if self.descubrimiento then
+        local puertoUdp = self.descubrimiento.puerto
+        os.execute(string.format("iptables -A INPUT -p udp --dport %d -j ACCEPT", puertoUdp))
+        os.execute(string.format("iptables -A OUTPUT -p udp --sport %d -j ACCEPT", puertoUdp))
+        self.firewallUdp = puertoUdp
+    end
+
     self.firewall = true
 end
 
@@ -158,6 +236,12 @@ function Servidor:_cerrarFirewall()
     os.execute(string.format(
         "iptables -D OUTPUT -p tcp --sport %d -m conntrack --ctstate ESTABLISHED -j ACCEPT",
         self.puerto))
+
+    if self.firewallUdp then
+        os.execute(string.format("iptables -D INPUT -p udp --dport %d -j ACCEPT", self.firewallUdp))
+        os.execute(string.format("iptables -D OUTPUT -p udp --sport %d -j ACCEPT", self.firewallUdp))
+        self.firewallUdp = nil
+    end
 
     self.firewall = false
 end
@@ -202,6 +286,9 @@ function Servidor:_cuerpo(datos)
 end
 
 function Servidor:_alRecibir(datos, cliente)
+    -- Cada pedido mantiene el servidor despierto 30 minutos más.
+    self:_programarApagado()
+
     local metodo, objetivo = datos:match("^(%u+) ([^%s]+)")
 
     if not metodo then
