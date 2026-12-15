@@ -1,5 +1,6 @@
 package com.antuanetho.toolbox
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -131,6 +132,39 @@ class Red {
         val json = pedir("/api/progreso", pin, metodo = "POST", cuerpo = cuerpo)
             ?: throw ErrorRed.Datos()
         return ResultadoProgreso.desde(json)
+    }
+
+    // --- copia local -------------------------------------------------------
+
+    /** `GET /api/estado`: también sirve para validar el PIN sin bajar nada. */
+    fun estado(pin: String): EstadoKindle {
+        val json = pedir("/api/estado", pin) ?: throw ErrorRed.Datos()
+        return EstadoKindle.desde(json)
+    }
+
+    /** Todo el progreso propio del Kindle, para la copia local. */
+    fun progresoMapa(pin: String): Map<String, EntradaProgreso> {
+        val json = pedir("/api/progreso", pin) ?: return emptyMap()
+        return EntradaProgreso.mapa(json)
+    }
+
+    /**
+     * Definiciones en lote. El Kindle responde como mucho `limite` y dice
+     * cuántas quedaron en `faltan`, para pedir el lote siguiente.
+     */
+    fun definiciones(
+        pin: String,
+        palabras: List<String>,
+        limite: Int = 25,
+    ): RespuestaDefiniciones {
+        val cuerpo = JSONObject()
+            .put("palabras", JSONArray(palabras))
+            .put("limite", limite)
+            .toString()
+
+        val json = pedir("/api/definiciones", pin, metodo = "POST", cuerpo = cuerpo)
+            ?: throw ErrorRed.Datos()
+        return RespuestaDefiniciones.desde(json)
     }
 
     // --- mazos ------------------------------------------------------------

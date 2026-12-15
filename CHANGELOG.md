@@ -4,6 +4,55 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.8.0] - 2026-12-15
+
+Fase 3.3: repasar sin el Kindle.
+
+La app deja de necesitar el lector encendido. La primera vez que se conecta
+baja una copia de las palabras, los mazos y el progreso; desde ahí se puede
+repasar en cualquier momento, incluso en modo avión. Las respuestas se guardan
+en una cola y viajan al Kindle en la próxima sincronización.
+
+### Agregado
+
+- **Copia local en el teléfono** (`SQLite`, sin dependencias nuevas): tarjetas
+  completas con contexto, mazos, progreso y definiciones.
+- **Cola de respuestas**: cada repaso se guarda primero en el teléfono. Si el
+  Kindle responde, se envía en el momento; si no, espera a la próxima
+  sincronización.
+- **Sincronización** desde Ajustes y automática al abrir la app, con estado,
+  última vez y cantidad de respuestas pendientes.
+- **`POST /api/definiciones`**: definiciones en lote (hasta 50 por pedido) para
+  bajarlas al teléfono. La app pide solo las que no tiene y empieza por las que
+  vencen antes.
+- **"Entrar sin conexión"** en la pantalla del PIN, para cuando el Kindle está
+  apagado o en otra red.
+- La pantalla de fin avisa cuántas respuestas quedaron esperando al Kindle.
+- El repaso sigue funcionando si el diccionario no está bajado: la tarjeta
+  avisa que hace falta conectar para ver esa definición.
+
+### Cambiado
+
+- Las listas, los mazos, *Mis errores* y el repaso se leen de la copia local.
+  La red ya no se consulta al abrir cada pantalla.
+- Al abrir la app con una sesión guardada y datos locales se entra directo al
+  inicio, sin esperar al Kindle. Si el lector no responde, se sigue sin
+  conexión en vez de volver al PIN.
+- Crear, renombrar o borrar mazos sigue necesitando el Kindle; si no está, la
+  app lo dice sin perder nada de lo repasado.
+- El descubrimiento UDP informa la versión `0.8.0`.
+
+### Notas
+
+- La API 0.8.0 necesita **plugin 0.8.0** para descargar definiciones. Las
+  palabras, los mazos y el progreso se sincronizan igual con un plugin 0.7.0;
+  solo falta el endpoint nuevo de definiciones.
+- La app 0.8.0 sigue tolerando un plugin 0.7.0; el plugin 0.8.0 sigue
+  atendiendo a la app 0.7.0.
+- **Sin probar en hardware todavía.** La copia local, la cola y la
+  sincronización están verificadas con pruebas unitarias y con el servidor
+  simulado, pero no en un Kindle real. Se publica como beta.
+
 ## [0.7.0] - 2026-12-14
 
 Fase 3.2: mazos, tandas y repaso hacia atrás.

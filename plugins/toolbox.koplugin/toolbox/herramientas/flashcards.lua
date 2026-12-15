@@ -37,6 +37,12 @@ local ARCHIVO_AJUSTES = "ajustes.json"
 local PALABRAS_POR_PAGINA = 50
 local MAXIMO_POR_PAGINA = 500
 
+-- Cuántas definiciones se buscan en un solo pedido de /api/definiciones.
+-- sdcv es un proceso externo: de a 25 el pedido tarda segundos, no minutos, y
+-- el celular puede mostrar el avance mientras pide el siguiente lote.
+local DEFINICIONES_POR_LOTE = 25
+local MAXIMO_DEFINICIONES = 50
+
 local Herramienta = {
     id = "flashcards",
     nombre = _("Flashcards (vocabulario)"),
@@ -599,6 +605,59 @@ local function construirRutas(ctx)
                 definicion = resultado.definicion,
                 diccionario = resultado.diccionario,
                 otras = resultado.otras,
+            })
+        end,
+
+        -- Definiciones en lote, para que el celular pueda repasar sin conexión.
+        --
+        -- Es el mismo trabajo que /api/definir (caché primero, sdcv después),
+        -- pero de a varias palabras y en un solo pedido. El cliente manda solo
+        -- las que no tiene guardadas y repite hasta que `faltan` sea 0.
+        ["POST /api/definiciones"] = function(pedido)
+            if not Diccionario.disponible() then
+                return 503, "json", '{"error":"No hay diccionarios instalados"}'
+            end
+
+            local ok, datos = pcall(json.decode, pedido.cuerpo or "")
+            if not ok or type(datos) ~= "table" or type(datos.palabras) ~= "table" then
+                return 400, "json", '{"error":"Faltan las palabras"}'
+            end
+
+            local limite = tonumber(datos.limite) or DEFINICIONES_POR_LOTE
+            limite = math.floor(limite)
+            if limite < 1 then
+                limite = DEFINICIONES_POR_LOTE
+            end
+            limite = math.min(limite, MAXIMO_DEFINICIONES)
+
+            local lista = {}
+            local procesadas = 0
+            local pendientes = 0
+
+            for _, palabra in ipairs(datos.palabras) do
+                if type(palabra) == "string" and palabra ~= "" then
+                    if procesadas < limite then
+                        procesadas = procesadas + 1
+                        local resultado = Diccionario.buscar(palabra)
+                        if not resultado or resultado.sin_resultado then
+                            table.insert(lista, { palabra = palabra, sin_resultado = true })
+                        else
+                            table.insert(lista, {
+                                palabra = palabra,
+                                definicion = resultado.definicion,
+                                diccionario = resultado.diccionario,
+                                otras = resultado.otras,
+                            })
+                        end
+                    else
+                        pendientes = pendientes + 1
+                    end
+                end
+            end
+
+            return 200, "json", json.encode({
+                definiciones = lista,
+                faltan = pendientes,
             })
         end,
 

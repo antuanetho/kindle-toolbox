@@ -86,8 +86,11 @@ data class EstadoRepaso(
 class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("toolbox", Context.MODE_PRIVATE)
+    private val almacen = Almacen(app)
     private var red = Red()
     private var busqueda: Job? = null
+    private var cargaInicial: Job? = null
+    private var ultimoIntento = 0L
 
     var pantalla by mutableStateOf(Pantalla.PIN)
         private set
@@ -139,6 +142,53 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
     var cargandoMazo by mutableStateOf(false)
         private set
+
+    // --- copia local y sincronización -------------------------------------
+
+    /** Ya hay palabras guardadas en el teléfono: se puede repasar sin Kindle. */
+    var hayDatos by mutableStateOf(false)
+        private set
+
+    /** La última sincronización con el Kindle salió bien. */
+    var conectado by mutableStateOf(false)
+        private set
+
+    var sincronizando by mutableStateOf(false)
+        private set
+
+    /** Timestamp Unix de la última sincronización completa. */
+    var ultimaSync by mutableStateOf<Long?>(null)
+        private set
+
+    /** Respuestas guardadas que todavía no llegaron al Kindle. */
+    var pendientes by mutableIntStateOf(0)
+        private set
+
+    var versionKindle by mutableStateOf<String?>(null)
+        private set
+
+    /** Definiciones guardadas para usar sin conexión. */
+    var definicionesGuardadas by mutableIntStateOf(0)
+        private set
+
+    var definicionesFaltantes by mutableIntStateOf(0)
+        private set
+
+    /** Avance de la descarga en curso: definiciones hechas en esta pasada. */
+    var definicionesHechas by mutableIntStateOf(0)
+        private set
+
+    var definicionesQuedan by mutableIntStateOf(0)
+        private set
+
+    var bajandoDefiniciones by mutableStateOf(false)
+        private set
+
+    @Volatile
+    private var cancelarDescarga = false
+
+    /** Cuántas palabras hay en total en la copia local. */
+    private var palabrasGuardadas = 0
 
     var repaso by mutableStateOf(EstadoRepaso())
         private set
@@ -208,6 +258,22 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         tamanoTanda = prefs.getInt(CLAVE_TANDA, 10)
         ordenLista = prefs.getString(CLAVE_ORDEN, "alfabetico") ?: "alfabetico"
         recordarSesion()
+
+        // La copia local se lee una vez al arrancar: si hay datos, la app
+        // puede entrar y repasar aunque el Kindle esté apagado.
+        cargaInicial = viewModelScope.launch {
+            val local = leerLocal()
+            hayDatos = local.hay
+            mazos = local.mazos
+            ultimaSync = local.ultima
+            pendientes = local.pendientes
+            versionKindle = local.version
+            definicionesFaltantes = local.sinDefinicion
+            definicionesGuardadas = (local.palabras - local.sinDefinicion).coerceAtLeast(0)
+            if (local.hay) {
+                aplicarResumen(local.mazos, local.palabras)
+            }
+        }
     }
 
     // --- arranque y sesión -----------------------------------------------
@@ -224,18 +290,22 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         pin = pinGuardado
 
         val host = prefs.getString(CLAVE_HOST, null) ?: return
-        kindle = Kindle(
+        val recordado = Kindle(
             host = host,
             puerto = prefs.getInt(CLAVE_PUERTO, 8899),
             dispositivo = prefs.getString(CLAVE_DISPOSITIVO, null),
         )
+        kindle = recordado
+        red = Red().apply { base = recordado.base }
     }
 
     /**
      * Se llama al abrir la actividad y cuando el usuario responde el diálogo
      * del permiso de red local (obligatorio desde Android 17).
      *
-     * Si ya hay sesión guardada, entra directo; si no, busca el Kindle.
+     * Primero se espera la lectura de la copia local: si ya hay datos, se
+     * entra sin tocar la red y la sincronización va de fondo. Solo si no hay
+     * nada guardado se pide conectar.
      */
     fun permisoRed(concedido: Boolean) {
         if (!concedido) {
@@ -250,11 +320,37 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
 
-        if (pin.length == 6 && kindle != null) {
-            conectar(avisar401 = false, reintentar = true)
-        } else {
-            buscar()
+        viewModelScope.launch {
+            cargaInicial?.join()
+            if (pantalla != Pantalla.PIN || buscando || conectando) {
+                return@launch
+            }
+
+            if (pin.length == 6 && kindle != null) {
+                if (hayDatos) {
+                    entrarSinConexion()
+                    sincronizar(silencioso = true)
+                } else {
+                    conectar(avisar401 = false, reintentar = true)
+                }
+            } else {
+                buscar()
+            }
         }
+    }
+
+    /**
+     * Entra a la app con lo que ya está guardado. Es el camino cuando el
+     * Kindle está apagado, guardado o en otra red.
+     */
+    fun entrarSinConexion() {
+        if (!hayDatos) {
+            errorConexion = "Todavía no hay palabras guardadas. Conectá el Kindle una vez."
+            return
+        }
+        errorConexion = null
+        pantalla = Pantalla.INICIO
+        cargarInicio(avisar401 = false)
     }
 
     /**
@@ -324,12 +420,15 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch {
             try {
-                val mazo = conIo { red.mazo(pin, soloPendientes = false) }
+                val estado = conIo { red.estado(pin) }
                 guardarSesion(destino, pin)
-                total = mazo.total
-                resumen = resumenDe(mazo.total)
+                conectado = true
+                total = estado.palabras
+                resumen = resumenDe(estado.palabras)
                 pantalla = Pantalla.INICIO
-                cargarInicio()
+                // La copia local se arma recién acá. Sin esto no se puede
+                // repasar cuando el Kindle se apaga.
+                sincronizar(silencioso = true)
             } catch (e: ErrorRed.Pin) {
                 sesionVencida(avisar = avisar401)
             } catch (e: Exception) {
@@ -354,6 +453,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         pantalla = Pantalla.PIN
         pin = ""
         kindle = null
+        conectado = false
         errorPin = null
         errorConexion = null
         direccionManual = ""
@@ -368,6 +468,8 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
             remove(CLAVE_PUERTO)
             remove(CLAVE_DISPOSITIVO)
         }
+        // Los datos locales se conservan: si no aparece el Kindle, abajo está
+        // el botón para entrar sin conexión.
         buscar()
     }
 
@@ -376,6 +478,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         pin = ""
         conectando = false
         buscando = false
+        conectado = false
         errorConexion = null
         errorPin = if (avisar) {
             "El PIN no es válido. Mirá el que muestra el Kindle."
@@ -389,6 +492,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun guardarSesion(destino: Kindle, conPin: String) {
         kindle = destino
+        red = Red().apply { base = destino.base }
         prefs.edit {
             putString(CLAVE_HOST, destino.host)
             putInt(CLAVE_PUERTO, destino.puerto)
@@ -427,40 +531,14 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cargarInicio(avisar401: Boolean = true) {
         pantalla = Pantalla.INICIO
-        resumen = "Leyendo el vocabulario…"
-        total = -1
+        resumen = if (hayDatos) "Leyendo lo guardado…" else "Leyendo el vocabulario…"
 
         viewModelScope.launch {
-            try {
-                val lista = conIo { red.mazos(pin) }
-                mazos = lista
-                if (lista.none { it.id == mazoSeleccionado }) {
-                    mazoSeleccionado = lista.firstOrNull()?.id ?: "todas"
-                    prefs.edit { putString(CLAVE_MAZO, mazoSeleccionado) }
-                }
-                val elegido = lista.firstOrNull { it.id == mazoSeleccionado }
-                total = elegido?.palabras ?: 0
-                resumen = resumenDe(tamano = total, nombre = elegido?.nombre)
-            } catch (e: ErrorRed.Pin) {
-                sesionVencida(avisar401)
-            } catch (e: Exception) {
-                // Un plugin viejo (0.6.x) no tiene /api/mazos. Se sigue
-                // funcionando con el mazo clásico en vez de romper.
-                try {
-                    val mazo = conIo { red.mazo(pin, soloPendientes = false) }
-                    total = mazo.total
-                    resumen = resumenDe(mazo.total)
-                    mazos = emptyList()
-                } catch (otro: ErrorRed.Pin) {
-                    sesionVencida(avisar401)
-                } catch (otro: Exception) {
-                    // El servidor se apaga solo a los 30 minutos sin uso. El PIN
-                    // guardado sigue sirviendo: se busca el Kindle de nuevo y se
-                    // entra sin escribirlo.
-                    resumen = "No se pudo leer el vocabulario."
-                    pantalla = Pantalla.PIN
-                    buscar()
-                }
+            recargarLocal()
+            // Si la última sincronización falló, se reintenta sola, pero sin
+            // insistir en cada navegación.
+            if (deberiaSincronizar()) {
+                sincronizar(silencioso = true)
             }
         }
     }
@@ -490,21 +568,15 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch {
             try {
-                val mazo = conIo {
-                    red.mazo(
-                        pin = pin,
-                        soloPendientes = soloPendientes,
-                        mazo = mazoSeleccionado.takeIf { it != "todas" },
-                    )
+                val mazo = withContext(Dispatchers.IO) {
+                    almacen.mazo(mazoSeleccionado, soloPendientes)
                 }
-                if (mazo.palabras.isEmpty()) {
+                if (mazo == null || mazo.palabras.isEmpty()) {
                     resumen = "No hay palabras para repasar con ese filtro."
                     return@launch
                 }
 
                 empezarCon(mezclar(mazo.palabras), mazo.nombre, mazo.faltantes)
-            } catch (e: ErrorRed.Pin) {
-                sesionVencida(avisar = true)
             } catch (e: Exception) {
                 errorAjustes = mensajeDe(e)
             } finally {
@@ -600,21 +672,36 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         }
 
         viewModelScope.launch {
+            // Primero la copia del teléfono: en modo avión las definiciones
+            // bajadas aparecen al instante.
+            val guardada = withContext(Dispatchers.IO) { almacen.definicion(carta.palabra) }
+            if (guardada != null) {
+                aplicarDefinicion(carta.palabra, guardada)
+                return@launch
+            }
+
+            if (!conectado || pin.length != 6 || red.base == null) {
+                actualizarCarta(carta.palabra) {
+                    it.copy(consultando = false, errorDefinicion = ErrorDefinicion.SIN_CONEXION)
+                }
+                return@launch
+            }
+
             try {
                 val resultado = conIo { red.definir(pin, carta.palabra) }
-                actualizarCarta(carta.palabra) { actual ->
-                    if (resultado.definicion != null) {
-                        actual.copy(
+                withContext(Dispatchers.IO) {
+                    almacen.guardarDefinicion(
+                        carta.palabra,
+                        Definicion(
                             definicion = resultado.definicion,
                             diccionario = resultado.diccionario,
                             otras = resultado.otras,
-                            consultando = false,
-                            errorDefinicion = null,
-                        )
-                    } else {
-                        actual.copy(sinResultado = true, consultando = false)
-                    }
+                            sinResultado = resultado.sinResultado,
+                            palabra = carta.palabra,
+                        ),
+                    )
                 }
+                aplicarDefinicion(carta.palabra, resultado)
             } catch (e: ErrorRed.SinDiccionarios) {
                 actualizarCarta(carta.palabra) {
                     it.copy(consultando = false, errorDefinicion = ErrorDefinicion.SIN_DICCIONARIOS)
@@ -622,9 +709,28 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 // Un 401 acá no manda a la pantalla de PIN: la web tampoco lo
                 // hace y la ronda no se tiene que cortar por el diccionario.
+                if (e is ErrorRed.Conexion) {
+                    conectado = false
+                }
                 actualizarCarta(carta.palabra) {
                     it.copy(consultando = false, errorDefinicion = ErrorDefinicion.OTRO)
                 }
+            }
+        }
+    }
+
+    private fun aplicarDefinicion(palabra: String, resultado: Definicion) {
+        actualizarCarta(palabra) { actual ->
+            if (resultado.definicion != null) {
+                actual.copy(
+                    definicion = resultado.definicion,
+                    diccionario = resultado.diccionario,
+                    otras = resultado.otras,
+                    consultando = false,
+                    errorDefinicion = null,
+                )
+            } else {
+                actual.copy(sinResultado = true, consultando = false)
             }
         }
     }
@@ -641,16 +747,28 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         decisiones[repaso.indice] = sabia
         repaso = repaso.copy(decisiones = decisiones)
 
-        // Se manda sin bloquear: si falla, el repaso sigue. Si la respuesta no
-        // llegó al Vocabulary Builder, se cuenta para avisarlo al final.
+        // Primero se guarda en el teléfono: la respuesta no se pierde aunque
+        // el Kindle esté apagado. Después se intenta mandar en el momento; si
+        // no se puede, queda en la cola y viaja en la próxima sincronización.
         viewModelScope.launch {
+            val enCola = withContext(Dispatchers.IO) {
+                almacen.registrarRepaso(carta.palabra, sabia)
+            }
+            pendientes += 1
+
+            if (!conectado || sincronizando || pin.length != 6) {
+                return@launch
+            }
+
             try {
                 val resultado = conIo { red.progreso(pin, carta.palabra, sabia) }
+                withContext(Dispatchers.IO) { almacen.borrarDeCola(enCola) }
+                pendientes = (pendientes - 1).coerceAtLeast(0)
                 if (!resultado.kindle) {
                     contarSinKindle()
                 }
             } catch (e: Exception) {
-                contarSinKindle()
+                // Sigue en la cola. No se avisa nada: se manda al sincronizar.
             }
         }
 
@@ -731,6 +849,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         pantalla = Pantalla.AJUSTES
         cargarMazos()
         cargarLibros()
+        refrescarDefiniciones()
     }
 
     fun abrirMazos() {
@@ -740,6 +859,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         pantalla = Pantalla.MAZOS
         cargarMazos()
         cargarLibros()
+        refrescarDefiniciones()
     }
 
     fun abrirPalabras(mazo: String) {
@@ -782,40 +902,21 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun cargarMazos() {
         viewModelScope.launch {
-            try {
-                val lista = conIo { red.mazos(pin) }
-                mazos = lista
-                if (lista.none { it.id == mazoSeleccionado }) {
-                    mazoSeleccionado = lista.firstOrNull()?.id ?: "todas"
-                    prefs.edit { putString(CLAVE_MAZO, mazoSeleccionado) }
-                }
-            } catch (e: ErrorRed.Pin) {
-                sesionVencida(avisar = true)
-            } catch (e: Exception) {
-                errorAjustes = mensajeDe(e)
+            val lista = withContext(Dispatchers.IO) { almacen.listaMazos() }
+            mazos = lista
+            if (lista.none { it.id == mazoSeleccionado }) {
+                mazoSeleccionado = lista.firstOrNull()?.id ?: "todas"
+                prefs.edit { putString(CLAVE_MAZO, mazoSeleccionado) }
             }
         }
     }
 
     private fun cargarLibros() {
         viewModelScope.launch {
-            try {
-                val pagina = conIo {
-                    red.palabras(
-                        pin = pin,
-                        mazo = "todas",
-                        orden = "alfabetico",
-                        libro = null,
-                        sinLibro = false,
-                        pagina = 1,
-                        tamano = 1,
-                    )
-                }
-                librosTodos = pagina.libros
-            } catch (e: Exception) {
-                // Sin libros no se puede armar un mazo por libro, pero el
-                // resto de los ajustes sigue funcionando.
+            val pagina = withContext(Dispatchers.IO) {
+                almacen.pagina("todas", "alfabetico", null, false, 1, 1)
             }
+            librosTodos = pagina?.libros ?: emptyList()
         }
     }
 
@@ -855,9 +956,8 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch {
             try {
-                val resultado = conIo {
-                    red.palabras(
-                        pin = pin,
+                val resultado = withContext(Dispatchers.IO) {
+                    almacen.pagina(
                         mazo = mazoDeLista,
                         orden = ordenLista,
                         libro = libroFiltro,
@@ -865,6 +965,10 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
                         pagina = pagina,
                         tamano = TAMANO_PAGINA,
                     )
+                }
+                if (resultado == null) {
+                    errorAjustes = "Ese mazo ya no está en la copia local. Sincronizá de nuevo."
+                    return@launch
                 }
                 nombreLista = resultado.nombre
                 totalLista = resultado.total
@@ -876,8 +980,6 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     resultado.palabras
                 }
-            } catch (e: ErrorRed.Pin) {
-                sesionVencida(avisar = true)
             } catch (e: Exception) {
                 errorAjustes = mensajeDe(e)
             } finally {
@@ -918,6 +1020,11 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         if (trabajando) {
             return
         }
+        if (!conectado) {
+            errorAjustes = "Para crear un mazo hace falta el Kindle. El repaso " +
+                "sin conexión sigue funcionando."
+            return
+        }
         trabajando = true
         mensaje = null
         errorAjustes = null
@@ -935,7 +1042,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
                 mensaje = "Mazo «${mazo.nombre}» creado con ${mazo.palabras} palabras."
-                cargarMazos()
+                sincronizar(silencioso = true)
             } catch (e: ErrorRed.Pin) {
                 sesionVencida(avisar = true)
             } catch (e: Exception) {
@@ -958,6 +1065,11 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         if (trabajando) {
             return
         }
+        if (!conectado) {
+            errorAjustes = "Para cambiar un mazo hace falta el Kindle. El repaso " +
+                "sin conexión sigue funcionando."
+            return
+        }
         trabajando = true
         errorAjustes = null
 
@@ -965,7 +1077,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 conIo { red.editarMazo(pin, id, nombre, tamano) }
                 mensaje = aviso
-                cargarMazos()
+                sincronizar(silencioso = true)
             } catch (e: ErrorRed.Pin) {
                 sesionVencida(avisar = true)
             } catch (e: Exception) {
@@ -980,6 +1092,11 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         if (trabajando) {
             return
         }
+        if (!conectado) {
+            errorAjustes = "Para borrar un mazo hace falta el Kindle. El repaso " +
+                "sin conexión sigue funcionando."
+            return
+        }
         trabajando = true
         errorAjustes = null
 
@@ -990,7 +1107,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
                     elegirMazo("todas")
                 }
                 mensaje = "Mazo borrado."
-                cargarMazos()
+                sincronizar(silencioso = true)
             } catch (e: ErrorRed.Pin) {
                 sesionVencida(avisar = true)
             } catch (e: Exception) {
@@ -1000,6 +1117,219 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // --- sincronización ---------------------------------------------------
+
+    /**
+     * Sube lo pendiente y baja una foto del Kindle. `silencioso` es el modo de
+     * fondo: sin mensajes de éxito y sin pedir el PIN si algo falla.
+     */
+    fun sincronizar(silencioso: Boolean = false) {
+        if (sincronizando) {
+            return
+        }
+        val destino = kindle
+        if (destino == null || pin.length != 6) {
+            if (!silencioso) {
+                errorAjustes = "Conectate al Kindle para sincronizar."
+            }
+            return
+        }
+        if (red.base == null) {
+            red = Red().apply { base = destino.base }
+        }
+
+        sincronizando = true
+        if (!silencioso) {
+            errorAjustes = null
+            mensaje = null
+        }
+
+        viewModelScope.launch {
+            try {
+                val resultado = withContext(Dispatchers.IO) {
+                    Sincronizacion(red, almacen).sincronizar(pin)
+                }
+                conectado = true
+                ultimaSync = resultado.cuando
+                recargarLocal()
+
+                if (!silencioso) {
+                    mensaje = if (resultado.subidas > 0) {
+                        "Sincronizado: ${resultado.palabras} palabras y " +
+                            "${resultado.subidas} respuestas enviadas."
+                    } else {
+                        "Sincronizado: ${resultado.palabras} palabras."
+                    }
+                }
+                // Las palabras nuevas necesitan su definición para poder
+                // repasarlas sin el Kindle. Se baja de a poco y se puede parar.
+                descargarDefiniciones(avisar = !silencioso)
+            } catch (e: ErrorRed.Pin) {
+                sesionVencida(avisar = !silencioso)
+            } catch (e: Exception) {
+                conectado = false
+                if (!silencioso) {
+                    errorAjustes = mensajeDe(e)
+                }
+            } finally {
+                sincronizando = false
+            }
+        }
+    }
+
+    /**
+     * Baja definiciones para poder repasar sin conexión. Va de a lotes y se
+     * puede detener: en el Kindle cada palabra nueva lanza `sdcv`.
+     */
+    fun descargarDefiniciones(avisar: Boolean = true) {
+        if (bajandoDefiniciones) {
+            return
+        }
+        val destino = kindle
+        if (destino == null || pin.length != 6) {
+            if (avisar) {
+                errorAjustes = "Conectate al Kindle para descargar definiciones."
+            }
+            return
+        }
+        if (red.base == null) {
+            red = Red().apply { base = destino.base }
+        }
+
+        bajandoDefiniciones = true
+        cancelarDescarga = false
+        if (avisar) {
+            errorAjustes = null
+        }
+
+        viewModelScope.launch {
+            try {
+                val cuantas = withContext(Dispatchers.IO) {
+                    Sincronizacion(red, almacen).descargarDefiniciones(
+                        pin = pin,
+                        alAvanzar = { hechas, quedan ->
+                            viewModelScope.launch {
+                                definicionesHechas = hechas
+                                definicionesQuedan = quedan
+                                definicionesGuardadas =
+                                    (palabrasGuardadas - quedan).coerceAtLeast(0)
+                            }
+                        },
+                        cancelado = { cancelarDescarga },
+                    )
+                }
+                definicionesQuedan = withContext(Dispatchers.IO) {
+                    almacen.contarSinDefinicion()
+                }
+                definicionesGuardadas = (palabrasGuardadas - definicionesQuedan)
+                    .coerceAtLeast(0)
+                if (avisar) {
+                    mensaje = when {
+                        cuantas == 0 && cancelarDescarga -> "Descarga detenida."
+                        cuantas > 0 -> "Se guardaron $cuantas definiciones para usar sin conexión."
+                        else -> mensaje
+                    }
+                }
+            } catch (e: ErrorRed.SinDiccionarios) {
+                if (avisar) {
+                    errorAjustes = "El Kindle no tiene diccionarios instalados."
+                }
+            } catch (e: ErrorRed.Rechazo) {
+                if (avisar) {
+                    errorAjustes = "Actualizá el plugin del Kindle a la versión 0.8.0 " +
+                        "para poder descargar definiciones."
+                }
+            } catch (e: Exception) {
+                if (avisar) {
+                    errorAjustes = "No se pudieron descargar las definiciones. ${mensajeDe(e)}"
+                }
+            } finally {
+                bajandoDefiniciones = false
+            }
+        }
+    }
+
+    fun detenerDefiniciones() {
+        cancelarDescarga = true
+    }
+
+    private fun refrescarDefiniciones() {
+        viewModelScope.launch {
+            val quedan = withContext(Dispatchers.IO) { almacen.contarSinDefinicion() }
+            definicionesFaltantes = quedan
+            definicionesGuardadas = (palabrasGuardadas - quedan).coerceAtLeast(0)
+            if (quedan > 0 || !bajandoDefiniciones) {
+                definicionesHechas = 0
+            }
+        }
+    }
+
+    /** Reintenta solo cada tanto, para no golpear el Kindle en cada pantalla. */
+    private fun deberiaSincronizar(): Boolean {
+        if (sincronizando || conectado) {
+            return false
+        }
+        if (pin.length != 6 || kindle == null) {
+            return false
+        }
+        val ahora = System.currentTimeMillis()
+        if (ahora - ultimoIntento < 30_000) {
+            return false
+        }
+        ultimoIntento = ahora
+        return true
+    }
+
+    private suspend fun recargarLocal() {
+        val local = leerLocal()
+        hayDatos = local.hay
+        mazos = local.mazos
+        ultimaSync = local.ultima
+        pendientes = local.pendientes
+        versionKindle = local.version
+        definicionesFaltantes = local.sinDefinicion
+        definicionesGuardadas = (local.palabras - local.sinDefinicion).coerceAtLeast(0)
+        aplicarResumen(local.mazos, local.palabras)
+    }
+
+    private suspend fun leerLocal(): EstadoLocal = withContext(Dispatchers.IO) {
+        EstadoLocal(
+            hay = almacen.hayPalabras(),
+            mazos = almacen.listaMazos(),
+            palabras = almacen.contarPalabras(),
+            ultima = almacen.ultimaSincronizacion(),
+            pendientes = almacen.pendientes(),
+            version = almacen.versionServidor(),
+            sinDefinicion = almacen.contarSinDefinicion(),
+        )
+    }
+
+    private fun aplicarResumen(lista: List<MazoResumen>, palabras: Int) {
+        palabrasGuardadas = palabras
+        if (lista.isEmpty()) {
+            total = palabras
+            resumen = resumenDe(palabras)
+            return
+        }
+        if (lista.none { it.id == mazoSeleccionado }) {
+            mazoSeleccionado = lista.firstOrNull()?.id ?: "todas"
+            prefs.edit { putString(CLAVE_MAZO, mazoSeleccionado) }
+        }
+        val elegido = lista.firstOrNull { it.id == mazoSeleccionado }
+        total = elegido?.palabras ?: palabras
+        resumen = resumenDe(total, elegido?.nombre)
+    }
+
+    private data class EstadoLocal(
+        val hay: Boolean,
+        val mazos: List<MazoResumen>,
+        val palabras: Int,
+        val ultima: Long?,
+        val pendientes: Int,
+        val version: String?,
+        val sinDefinicion: Int,
+    )
 
     private fun actualizarCarta(palabra: String, cambio: (Carta) -> Carta) {
         val lista = repaso.cartas.map { carta ->

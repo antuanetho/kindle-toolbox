@@ -26,7 +26,7 @@ la red local:
   "v": 1,
   "puerto": 8899,
   "dispositivo": "KindleBasic5",
-  "version": "0.7.0"
+  "version": "0.8.0"
 }
 ```
 
@@ -80,7 +80,7 @@ detectar que el servidor es el que esperamos.
 ```json
 {
   "nombre": "Toolbox",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "dispositivo": "KindleBasic5",
   "palabras": 128,
   "mazos": 4,
@@ -429,7 +429,49 @@ Detalles:
 - La definición llega como texto plano: el HTML de algunos diccionarios se
   convierte en saltos de línea y se le quitan las etiquetas.
 - La búsqueda bloquea el hilo principal del Kindle mientras corre `sdcv`
-  (100 ms a 2 s). Por eso se pide de a una tarjeta y se cachea.
+  (100 ms a 2 s). Por eso se pide de a una tarjeta y se cachea. Para bajar
+  muchas de golpe está [`POST /api/definiciones`](#post-apidefiniciones).
+
+---
+
+## POST /api/definiciones
+
+Busca definiciones **en lote**, para que el teléfono pueda guardarlas y
+repasar sin el Kindle. Es el mismo trabajo que `/api/definir` (primero la
+caché, después `sdcv`), pero de a varias palabras por pedido.
+
+```json
+{ "palabras": ["serendipity", "apple", "pear"], "limite": 25 }
+```
+
+`limite` es opcional: cuántas palabras se buscan en este pedido. Por defecto y
+como máximo el plugin procesa **50** (25 si no se manda), para que un pedido no
+deje el lector bloqueado durante minutos.
+
+```json
+{
+  "definiciones": [
+    {
+      "palabra": "serendipity",
+      "definicion": "n. The occurrence of events by chance in a happy way.",
+      "diccionario": "Oxford Advanced Learner's Dictionary",
+      "otras": 2
+    },
+    { "palabra": "pear", "sin_resultado": true }
+  ],
+  "faltan": 1
+}
+```
+
+- `faltan` cuenta las palabras del pedido que quedaron sin procesar por el
+  límite. El cliente repite con esas hasta que sea `0`.
+- Cada entrada trae `palabra`, así el cliente sabe a cuál corresponde aunque
+  el orden cambie.
+- `503` si el Kindle no tiene diccionarios instalados; `400` si falta
+  `palabras`.
+
+> El cliente manda **solo las palabras que no tiene guardadas**. Las que ya
+> estaban en la caché del Kindle vuelven al instante, sin lanzar `sdcv`.
 
 ---
 
@@ -559,6 +601,38 @@ conservan los últimos 5). Si no se puede respaldar, no se escribe.
 
 Los `400`, `404` y `409` de mazos traen `{"error": "..."}` con el motivo ya en
 español, listo para mostrar en la app.
+
+---
+
+## Uso sin conexión (app Android)
+
+La app guarda una copia en SQLite dentro del teléfono. Repasar, ver las
+listas, "Mis errores" y las definiciones ya bajadas funciona con el Kindle
+apagado y sin red. El Kindle solo se necesita para **sincronizar**.
+
+Sincronizar es, en este orden:
+
+1. `POST /api/progreso` por cada respuesta guardada en la cola del teléfono.
+   Se borra de la cola cuando el Kindle responde `200`.
+2. `GET /api/estado` para validar el PIN y saber la versión del plugin.
+3. `GET /api/mazo?mazo=todas` para bajar todas las tarjetas (con contexto y
+   con las definiciones que el Kindle ya tenía cacheadas).
+4. `GET /api/mazos` y, por cada mazo guardado, `GET /api/mazo?mazo=<id>` para
+   guardar sus palabras en orden y sus `faltantes`.
+5. `GET /api/progreso` para reemplazar la copia local del progreso. Como las
+   respuestas del paso 1 ya viajaron, la foto las incluye.
+6. `POST /api/definiciones` en lotes, solo con las palabras sin definición en
+   el teléfono, empezando por las que vencen antes.
+
+El orden importa: si se bajara el progreso antes de subir la cola, las
+respuestas hechas sin conexión se perderían.
+
+La copia local es **descartable**: si el archivo se corrompe o cambia el
+formato, la app lo vuelve a bajar entero en la próxima sincronización. La
+cola de respuestas es lo único que no se descarta sin enviar.
+
+> Los mazos (crear, renombrar, borrar) siguen necesitando el Kindle: son
+> cambios en el lector, no en la copia del teléfono.
 
 ---
 

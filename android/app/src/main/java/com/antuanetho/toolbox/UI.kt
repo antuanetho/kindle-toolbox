@@ -163,6 +163,15 @@ private fun PantallaPin(vm: RepasoViewModel, pedirPermiso: () -> Unit) {
             onClick = { vm.conectar() },
         )
 
+        if (vm.hayDatos) {
+            BotonSecundario("Entrar sin conexión", onClick = vm::entrarSinConexion)
+            Texto(
+                "Ya hay palabras guardadas en el teléfono: podés repasar sin " +
+                    "encender el Kindle. Conectalo cuando quieras pasar palabras nuevas.",
+                tamano = 13.sp,
+            )
+        }
+
         Texto(
             "El PIN aparece al abrir Flashcards en el Kindle. La dirección se " +
                 "busca sola: los dos tienen que estar en la misma red WiFi.",
@@ -284,11 +293,20 @@ private fun PantallaInicio(vm: RepasoViewModel) {
         }
 
         Texto(vm.resumen)
+        EstadoConexion(vm)
         vm.kindle?.let { kindle ->
             val nombre = kindle.dispositivo ?: "Kindle"
             Texto("$nombre · ${kindle.texto}", tamano = 13.sp)
         }
         Avisos(vm)
+
+        if (!vm.conectado && vm.kindle != null) {
+            BotonSecundario(
+                texto = if (vm.sincronizando) "Sincronizando…" else "Conectar y sincronizar",
+                habilitado = !vm.sincronizando,
+                onClick = { vm.sincronizar() },
+            )
+        }
 
         if (vm.mazos.size > 1) {
             Texto("Mazo para repasar", tamano = 13.sp)
@@ -361,6 +379,30 @@ private fun PantallaInicio(vm: RepasoViewModel) {
 }
 
 // --- 3. repaso -----------------------------------------------------------
+
+/**
+ * En una línea: si hay Kindle, si se está sincronizando y cuándo fue la
+ * última vez. Sin conexión se ve en rojo suave, sin dramatizar: repasar
+ * igual funciona.
+ */
+@Composable
+private fun EstadoConexion(vm: RepasoViewModel) {
+    val texto = when {
+        vm.sincronizando -> "Sincronizando con el Kindle…"
+        vm.conectado -> "Kindle conectado · sincronizado ${hace(vm.ultimaSync)}"
+        vm.hayDatos && vm.ultimaSync != null ->
+            "Sin conexión · última sincronización ${hace(vm.ultimaSync)}"
+        vm.hayDatos -> "Sin conexión · usando la copia del teléfono"
+        else -> return
+    }
+
+    Text(
+        text = texto,
+        fontSize = 13.sp,
+        lineHeight = 19.sp,
+        color = if (vm.conectado || vm.sincronizando) Tenue else Rojo,
+    )
+}
 
 @Composable
 private fun PantallaRepaso(vm: RepasoViewModel) {
@@ -646,6 +688,18 @@ private fun PantallaFin(vm: RepasoViewModel) {
         if (estado.sinKindle > 0) {
             TextoError(avisoSinKindle(estado.sinKindle))
         }
+        if (vm.pendientes > 0) {
+            Texto(
+                if (vm.pendientes == 1) {
+                    "1 respuesta quedó guardada en el teléfono. Se envía al " +
+                        "Kindle en la próxima sincronización."
+                } else {
+                    "${vm.pendientes} respuestas quedaron guardadas en el teléfono. " +
+                        "Se envían al Kindle en la próxima sincronización."
+                },
+                tamano = 13.sp,
+            )
+        }
         Avisos(vm)
 
         if (estado.falladas > 0) {
@@ -862,6 +916,12 @@ private fun definicionDe(carta: Carta): TextoDefinicion = when {
     carta.sinResultado -> TextoDefinicion("Sin coincidencia en el diccionario.", true)
     carta.errorDefinicion == ErrorDefinicion.SIN_DICCIONARIOS ->
         TextoDefinicion("No hay diccionarios instalados en el Kindle.", true)
+    carta.errorDefinicion == ErrorDefinicion.SIN_CONEXION ->
+        TextoDefinicion(
+            "Sin conexión: esta definición no está guardada en el teléfono. " +
+                "Conectá el Kindle y descargá las definiciones desde Ajustes.",
+            true,
+        )
     carta.errorDefinicion == ErrorDefinicion.OTRO ->
         TextoDefinicion("No se pudo consultar el diccionario.", true)
     else -> TextoDefinicion("Buscando definición…", true)

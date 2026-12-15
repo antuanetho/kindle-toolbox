@@ -8,12 +8,16 @@ repaso escrito de vuelta en la base de KOReader.
 Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 (Kindle, Kobo, PocketBook, Android…), no solo en el modelo de quien lo escribió.
 
-> **Estado: plugin 0.7.0 + app 0.7.0.** El plugin levanta un servidor HTTP
+> **Estado: plugin 0.8.0 + app 0.8.0.** El plugin levanta un servidor HTTP
 > mientras mirás Flashcards y se apaga solo; la app Android lo encuentra en la
 > red y **con el PIN alcanza**: no hay que escribir direcciones ni volver a
 > iniciar sesión. Desde la app se organizan las palabras en **mazos**, se
 > repasan en **tandas** con evaluación intermedia y se puede **volver a una
 > tarjeta anterior** para repetirla.
+>
+> Desde la 0.8.0 la app **guarda todo en el teléfono**: se puede repasar con el
+> Kindle apagado y sin red, y la conexión queda solo para **sincronizar** las
+> palabras nuevas y las respuestas pendientes.
 >
 > Compatible con KOReader 2025/2026: probado en `v2026.07.1`. La 0.6.1 existe
 > justamente porque ahí cambió la API del dispositivo y el menú se cerraba.
@@ -131,6 +135,36 @@ tanda, se ven todas las palabras y se administran los mazos.
   previa. Si la respondés otra vez, se registra como otro repaso y los números
   se recalculan.
 
+### Repasar sin el Kindle
+
+Desde la 0.8.0 el repaso ya no necesita el lector encendido. La app guarda una
+copia de todo en el teléfono y la conexión queda solo para sincronizar.
+
+La primera vez que te conectás, la app baja **las palabras con su contexto, los
+mazos, el progreso y las definiciones** que el Kindle ya tenía en caché. En la
+primera sincronización también pide las definiciones que faltan, de a lotes, y
+podés detener la descarga cuando quieras y seguirla en otro momento. A partir
+de ahí:
+
+- **Repasar** funciona en modo avión. Las definiciones ya bajadas aparecen al
+  instante; si una no está guardada, la tarjeta avisa que hace falta conectar.
+- **Listas, mazos, *Mis errores* y el progreso** se leen de la copia del
+  teléfono. La app no consulta la red al abrir cada pantalla.
+- **Cada respuesta se guarda primero en el teléfono.** Si el Kindle está
+  encendido se manda en el momento; si no, queda en una **cola** y viaja en la
+  próxima sincronización. Nada de lo que repasaste se pierde.
+- Al abrir la app con sesión y datos guardados entra directo al inicio. Si el
+  lector no responde, sigue **sin conexión**. En la pantalla del PIN hay un
+  botón **Entrar sin conexión** para el mismo caso.
+- En **Ajustes** se ve el estado (*Kindle conectado* o *Sin conexión*), la
+  última sincronización, las respuestas pendientes, y están los botones
+  **Sincronizar ahora** y **Descargar definiciones para usar sin conexión**.
+
+Sincronizar sube primero la cola y recién después baja la foto nueva del
+lector, así las respuestas hechas sin conexión nunca se pisan. Los **mazos**
+(crear, renombrar, borrar) siguen necesitando el Kindle porque son cambios en
+el lector; si no está, la app lo dice sin perder nada de lo repasado.
+
 ### Consumo y batería
 
 El servidor **no es un daemon**: vive dentro de KOReader y solo mientras la
@@ -215,13 +249,13 @@ listas ordenadas, tandas con evaluación y volver a tarjetas anteriores.
 
 ### Instalar
 
-1. Descargá `toolbox-app-0.7.0.apk` desde
+1. Descargá `toolbox-app-0.8.0.apk` desde
    [**Releases**](https://github.com/antuanetho/kindle-toolbox/releases).
 2. Abrila en el teléfono y aceptá instalar desde esa fuente.
 3. O por USB, con `adb`:
 
    ```sh
-   adb install toolbox-app-0.7.0.apk
+   adb install toolbox-app-0.8.0.apk
    ```
 
 El APK es de **depuración**, firmado con la clave de depuración de Android:
@@ -252,15 +286,20 @@ Si rotaste el PIN desde el panel del lector, es el botón que hay que tocar.
 
 - Mezcla el mazo en cada ronda.
 - Filtro **Solo las que tocan hoy**.
-- La definición se pide **al dar vuelta** cada tarjeta, nunca antes.
-- Las respuestas se mandan sin bloquear: se pasa a la siguiente tarjeta al
-  instante y, si alguna no llegó al Vocabulary Builder, al final se avisa
-  cuántas fueron.
+- La definición se pide **al dar vuelta** cada tarjeta, nunca antes; si ya está
+  guardada en el teléfono, aparece sin tocar la red.
+- Las respuestas se guardan sin bloquear: se pasa a la siguiente tarjeta al
+  instante. Si el Kindle no está conectado, quedan en cola y viajan en la
+  próxima sincronización.
 - Elegir el mazo antes de empezar.
 
 ### Lo que agrega la app
 
-- **Engranaje de ajustes** en el inicio: tamaño de tanda, mazos y listas.
+- **Repaso sin conexión**: las palabras, los mazos, el progreso y las
+  definiciones quedan guardados en el teléfono, y las respuestas viajan al
+  Kindle en la próxima sincronización.
+- **Engranaje de ajustes** en el inicio: tamaño de tanda, mazos, listas y la
+  sección *Sin conexión* con el estado, los pendientes y las definiciones.
 - **Mazos guardados** con diálogos para crear, renombrar, cambiar el tamaño de
   tanda o eliminar, y **lista de palabras** paginada con filtros.
 - **Tandas** con evaluación intermedia y opción de repetir solo las falladas.
@@ -273,9 +312,10 @@ navegador saca la dirección de la URL y una app nativa no tiene de dónde
 sacarla, así que la busca por UDP en la red local (ver
 [`docs/API.md`](docs/API.md#descubrimiento)) y se acuerda del PIN.
 
-> Las funciones nuevas necesitan **plugin 0.7.0 y app 0.7.0**. La app 0.7.0
-> tolera un plugin 0.6.x y cae al mazo clásico; la web sigue usando el repaso
-> simple.
+> Las funciones nuevas necesitan **plugin 0.8.0 y app 0.8.0**. La app 0.8.0
+> sigue sincronizando palabras, mazos y progreso con un plugin 0.7.0; solo la
+> descarga de definiciones para usar sin conexión necesita el plugin nuevo. La
+> web sigue usando el repaso simple.
 
 ### Compilar
 
@@ -285,7 +325,7 @@ wrapper de Gradle está incluido, así que no hace falta instalar Gradle.
 ```sh
 cd android
 ./gradlew :app:assembleDebug        # Windows: .\gradlew.bat
-./gradlew :app:testDebugUnitTest    # 37 pruebas de modelos, rondas y red
+./gradlew :app:testDebugUnitTest    # 52 pruebas de modelos, rondas, listas y red
 ./gradlew :app:lintDebug
 ```
 
@@ -300,6 +340,9 @@ Detalles que no se ven a simple vista:
 
 - **Compose + Material 3**, sin OkHttp ni librerías de JSON: `HttpURLConnection`
   y `org.json`, los dos que ya trae Android.
+- La copia local usa **SQLite** (`SQLiteOpenHelper`), también sin dependencias
+  nuevas. Las reglas puras de orden, *Mis errores* y libros viven en
+  `Consultas.kt` para poder probarlas en la JVM.
 - El descubrimiento es UDP puro (`DatagramSocket`): difunde `TOOLBOX?1` al
   puerto 8898 por cada interfaz y usa la dirección de origen de la respuesta,
   no un campo del JSON.
@@ -317,7 +360,7 @@ Detalles que no se ven a simple vista:
 ```sh
 keytool -genkeypair -keystore toolbox.jks -alias toolbox \
         -keyalg RSA -keysize 2048 -validity 10000
-apksigner sign --ks toolbox.jks --out toolbox-app-0.7.0.apk \
+apksigner sign --ks toolbox.jks --out toolbox-app-0.8.0.apk \
         android/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
@@ -453,11 +496,14 @@ Genera `dist/toolbox-<versión>.zip`.
   pero **todavía no se probó en un dispositivo real**: tratala como beta y,
   si algo sale mal, restaurá el respaldo de `toolbox/respaldos/`.
 - **La app Android tampoco se probó en un teléfono real.** Compila, pasan sus
-  37 pruebas y lint queda limpio, pero el primer arranque en hardware está
+  52 pruebas y lint queda limpio, pero el primer arranque en hardware está
   pendiente de confirmación. Si falla, un `adb logcat` alcanza para ubicarlo.
-- **Los mazos y las tandas son nuevos y no se probaron en hardware.** La API
-  está cubierta con pruebas de los módulos Lua y la app con pruebas JVM, pero
-  conviene tratar esta versión como beta.
+- **El repaso sin conexión es nuevo y no se probó en hardware.** La copia
+  local, la cola y la sincronización están cubiertas con pruebas JVM, pero
+  falta confirmarlo con el Kindle real. Se publica como beta.
+- **La descarga de definiciones puede tardar.** Cada palabra que no estaba en
+  la caché del Kindle lanza `sdcv` (100 ms a 2 s), así que la primera vez lleva
+  su tiempo. Va de a lotes y se puede detener y retomar cuando quieras.
 - **Probado en un solo modelo** (Kindle Basic 2024, 11.ª gen). Las APIs son
   las abstractas de KOReader, pero falta confirmación en el resto.
 - **Comandos de shell**: si un modelo no trae `free` o `ifconfig`, esa fila
@@ -483,6 +529,9 @@ Genera `dist/toolbox-<versión>.zip`.
 - **0.7.0** — Fase 3.2: mazos guardados y fijos, *Mis errores*, listas
   ordenadas y paginadas, tandas con evaluación intermedia, volver a tarjetas
   anteriores y guardar las falladas en un mazo. ✅ (beta)
+- **0.8.0** — Fase 3.3: repaso sin el Kindle. Copia local en SQLite, cola de
+  respuestas, sincronización y definiciones en lote para bajar al teléfono.
+  ✅ (beta)
 - **1.0.0** — Fase 4: probar todo en hardware real, firma propia, traducción
   al inglés y lo que falte.
 

@@ -18,6 +18,9 @@ data class Carta(
     val despues: String?,
     val repasos: Int,
     val racha: Int,
+    /** Timestamps Unix en segundos; 0 cuando el servidor no los manda. */
+    val creada: Long = 0,
+    val vence: Long = 0,
     val definicion: String? = null,
     val diccionario: String? = null,
     val otras: Int? = null,
@@ -35,6 +38,8 @@ data class Carta(
             despues = texto(json, "despues"),
             repasos = json.optInt("repasos", 0),
             racha = json.optInt("racha", 0),
+            creada = json.optLong("creada", 0),
+            vence = json.optLong("vence", 0),
             definicion = texto(json, "definicion"),
             diccionario = texto(json, "diccionario"),
             otras = enteroONulo(json, "otras"),
@@ -43,7 +48,13 @@ data class Carta(
     }
 }
 
-enum class ErrorDefinicion { SIN_DICCIONARIOS, OTRO }
+enum class ErrorDefinicion {
+    SIN_DICCIONARIOS,
+
+    /** Sin conexión y la definición no estaba guardada en el teléfono. */
+    SIN_CONEXION,
+    OTRO,
+}
 
 data class Mazo(
     val total: Int,
@@ -86,6 +97,8 @@ data class Definicion(
     val diccionario: String?,
     val otras: Int?,
     val sinResultado: Boolean,
+    /** Solo la trae `/api/definiciones`, que responde por lote. */
+    val palabra: String? = null,
 ) {
     companion object {
         fun desde(json: JSONObject) = Definicion(
@@ -93,7 +106,18 @@ data class Definicion(
             diccionario = texto(json, "diccionario"),
             otras = enteroONulo(json, "otras"),
             sinResultado = json.optBoolean("sin_resultado", false),
+            palabra = texto(json, "palabra"),
         )
+
+        fun desdeLista(json: JSONObject): List<Definicion> {
+            val array = json.optJSONArray("definiciones") ?: return emptyList()
+            val lista = ArrayList<Definicion>(array.length())
+            for (i in 0 until array.length()) {
+                val objeto = array.optJSONObject(i) ?: continue
+                lista.add(desde(objeto))
+            }
+            return lista
+        }
     }
 }
 
@@ -237,7 +261,70 @@ data class PaginaPalabras(
     }
 }
 
-// --- ayudas de lectura de JSON ---
+// --- progreso y definiciones en lote -------------------------------------
+
+/** Una entrada de `GET /api/progreso` (o de la copia local). */
+data class EntradaProgreso(
+    val sabidas: Int,
+    val falladas: Int,
+    val ultima: Long,
+    /** `null` en progreso.json viejos, sin el campo. */
+    val ultimaSabia: Boolean?,
+) {
+    companion object {
+        fun desde(json: JSONObject) = EntradaProgreso(
+            sabidas = json.optInt("sabidas", 0),
+            falladas = json.optInt("falladas", 0),
+            ultima = json.optLong("ultima", 0),
+            ultimaSabia = if (json.has("ultimaSabia") && !json.isNull("ultimaSabia")) {
+                json.optBoolean("ultimaSabia", false)
+            } else {
+                null
+            },
+        )
+
+        fun mapa(json: JSONObject): Map<String, EntradaProgreso> {
+            val mapa = HashMap<String, EntradaProgreso>()
+            val claves = json.keys()
+            while (claves.hasNext()) {
+                val palabra = claves.next()
+                val objeto = json.optJSONObject(palabra) ?: continue
+                mapa[palabra] = desde(objeto)
+            }
+            return mapa
+        }
+    }
+}
+
+/** Respuesta de `POST /api/definiciones`, que busca de a varios por pedido. */
+data class RespuestaDefiniciones(
+    val definiciones: List<Definicion>,
+    val faltan: Int,
+) {
+    companion object {
+        fun desde(json: JSONObject) = RespuestaDefiniciones(
+            definiciones = Definicion.desdeLista(json),
+            faltan = json.optInt("faltan", 0),
+        )
+    }
+}
+
+/** Lo mínimo de `GET /api/estado` para validar el PIN y saber la versión. */
+data class EstadoKindle(
+    val version: String,
+    val palabras: Int,
+    val mazos: Int,
+) {
+    companion object {
+        fun desde(json: JSONObject) = EstadoKindle(
+            version = json.optString("version", ""),
+            palabras = json.optInt("palabras", 0),
+            mazos = json.optInt("mazos", 0),
+        )
+    }
+}
+
+// --- ayudas de lectura de JSON --------------------------------------------
 
 internal fun texto(json: JSONObject, clave: String): String? {
     if (!json.has(clave) || json.isNull(clave)) {

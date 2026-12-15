@@ -157,6 +157,64 @@ internal fun PantallaAjustes(vm: RepasoViewModel) {
 
         Separador()
 
+        Texto("Sin conexión", tamano = 13.sp)
+        when {
+            vm.sincronizando -> Texto("Sincronizando con el Kindle…", tamano = 13.sp)
+            vm.conectado -> Texto(
+                "Kindle conectado · sincronizado ${hace(vm.ultimaSync)}.",
+                tamano = 13.sp,
+            )
+            vm.hayDatos -> Texto(
+                "Todo lo guardado está en el teléfono: podés repasar sin el " +
+                    "Kindle. Última sincronización: ${hace(vm.ultimaSync)}.",
+                tamano = 13.sp,
+            )
+            else -> Texto(
+                "Todavía no hay una copia de las palabras en el teléfono.",
+                tamano = 13.sp,
+            )
+        }
+        if (vm.pendientes > 0) {
+            Texto(
+                if (vm.pendientes == 1) {
+                    "1 respuesta esperando para enviarse al Kindle."
+                } else {
+                    "${vm.pendientes} respuestas esperando para enviarse al Kindle."
+                },
+                tamano = 13.sp,
+            )
+        }
+        vm.versionKindle?.let { Texto("Plugin del Kindle: v$it", tamano = 12.sp) }
+
+        BotonSecundario(
+            texto = if (vm.sincronizando) "Sincronizando…" else "Sincronizar ahora",
+            habilitado = !vm.sincronizando,
+            onClick = { vm.sincronizar() },
+        )
+
+        BotonSecundario(
+            texto = if (vm.bajandoDefiniciones) {
+                "Detener la descarga de definiciones"
+            } else {
+                "Descargar definiciones para usar sin conexión"
+            },
+            onClick = {
+                if (vm.bajandoDefiniciones) vm.detenerDefiniciones() else vm.descargarDefiniciones()
+            },
+        )
+        Texto(
+            if (vm.bajandoDefiniciones) {
+                "Bajando definiciones: ${vm.definicionesHechas}. Faltan " +
+                    "${vm.definicionesFaltantes}. Podés detener y seguir después."
+            } else {
+                "Definiciones guardadas: ${vm.definicionesGuardadas} · " +
+                    "sin guardar: ${vm.definicionesFaltantes}."
+            },
+            tamano = 13.sp,
+        )
+
+        Separador()
+
         Texto("Palabras y mazos", tamano = 13.sp)
         BotonSecundario("Mazos guardados") { vm.abrirMazos() }
         BotonSecundario("Ver todas las palabras") { vm.abrirPalabras("todas") }
