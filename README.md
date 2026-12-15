@@ -8,10 +8,12 @@ repaso escrito de vuelta en la base de KOReader.
 Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 (Kindle, Kobo, PocketBook, Android…), no solo en el modelo de quien lo escribió.
 
-> **Estado: plugin 0.6.1 + app 0.6.0.** El plugin levanta un servidor HTTP
+> **Estado: plugin 0.7.0 + app 0.7.0.** El plugin levanta un servidor HTTP
 > mientras mirás Flashcards y se apaga solo; la app Android lo encuentra en la
 > red y **con el PIN alcanza**: no hay que escribir direcciones ni volver a
-> iniciar sesión.
+> iniciar sesión. Desde la app se organizan las palabras en **mazos**, se
+> repasan en **tandas** con evaluación intermedia y se puede **volver a una
+> tarjeta anterior** para repetirla.
 >
 > Compatible con KOReader 2025/2026: probado en `v2026.07.1`. La 0.6.1 existe
 > justamente porque ahí cambió la API del dispositivo y el menú se cerraba.
@@ -109,6 +111,26 @@ Toolbox escribe el resultado en la base del Vocabulary Builder: se actualizan
 algoritmo de intervalos que usa KOReader. El lector y el celular dejan de ser
 dos historiales paralelos: son el mismo.
 
+### Mazos, tandas y repaso hacia atrás
+
+Desde el engranaje del inicio se abre **Ajustes**: ahí se elige el tamaño de
+tanda, se ven todas las palabras y se administran los mazos.
+
+- **Mazos fijos**: *Todas las palabras* y *Mis errores* (las que fallaste en el
+  último repaso). Se arman solos cada vez que la app los pide.
+- **Mazos guardados**: una foto de palabras que no cambia aunque después borres
+  algo del Vocabulary Builder. Se crean con las falladas, con las palabras de
+  un libro, con todo el vocabulario o con una lista explícita. Se pueden
+  renombrar, cambiarles el tamaño de tanda y borrar.
+- **Ver todas las palabras**: lista paginada con orden por vencimiento,
+  alfabético, por libro o por fecha, y filtro por libro.
+- **Tandas**: si el mazo tiene más palabras que el tamaño elegido (10, 20, 50 o
+  sin repartir), al terminar cada tanda aparece la evaluación y podés seguir o
+  **repetir solo las falladas**.
+- **Volver atrás**: durante el repaso, **← Anterior** vuelve a la tarjeta
+  previa. Si la respondés otra vez, se registra como otro repaso y los números
+  se recalculan.
+
 ### Consumo y batería
 
 El servidor **no es un daemon**: vive dentro de KOReader y solo mientras la
@@ -186,19 +208,20 @@ la app Android.
 
 ## La app Android
 
-La web funciona en cualquier celular con navegador. La app nativa hace
-exactamente lo mismo —elegir mazo, dar vuelta, leer la definición, responder—
-sin navegador, con el mismo diseño y el mismo comportamiento.
+La web funciona en cualquier celular con navegador y mantiene el repaso
+simple. La app nativa hace lo mismo —dar vuelta, leer la definición,
+responder— contra la misma API, y suma lo que pide el repaso diario: mazos,
+listas ordenadas, tandas con evaluación y volver a tarjetas anteriores.
 
 ### Instalar
 
-1. Descargá `toolbox-app-0.6.0.apk` desde
+1. Descargá `toolbox-app-0.7.0.apk` desde
    [**Releases**](https://github.com/antuanetho/kindle-toolbox/releases).
 2. Abrila en el teléfono y aceptá instalar desde esa fuente.
 3. O por USB, con `adb`:
 
    ```sh
-   adb install toolbox-app-0.6.0.apk
+   adb install toolbox-app-0.7.0.apk
    ```
 
 El APK es de **depuración**, firmado con la clave de depuración de Android:
@@ -233,12 +256,26 @@ Si rotaste el PIN desde el panel del lector, es el botón que hay que tocar.
 - Las respuestas se mandan sin bloquear: se pasa a la siguiente tarjeta al
   instante y, si alguna no llegó al Vocabulary Builder, al final se avisa
   cuántas fueron.
-- El botón **atrás** durante una ronda vuelve al inicio.
+- Elegir el mazo antes de empezar.
 
-La única diferencia con la web es cómo llega hasta el servidor: el navegador
-saca la dirección de la URL y una app nativa no tiene de dónde sacarla, así
-que la busca por UDP en la red local (ver
+### Lo que agrega la app
+
+- **Engranaje de ajustes** en el inicio: tamaño de tanda, mazos y listas.
+- **Mazos guardados** con diálogos para crear, renombrar, cambiar el tamaño de
+  tanda o eliminar, y **lista de palabras** paginada con filtros.
+- **Tandas** con evaluación intermedia y opción de repetir solo las falladas.
+- **← Anterior** durante el repaso, para volver a una tarjeta y responderla de
+  nuevo.
+- Al terminar la ronda, **guardar las falladas en un mazo** con un toque.
+
+La única diferencia de fondo con la web es cómo llega hasta el servidor: el
+navegador saca la dirección de la URL y una app nativa no tiene de dónde
+sacarla, así que la busca por UDP en la red local (ver
 [`docs/API.md`](docs/API.md#descubrimiento)) y se acuerda del PIN.
+
+> Las funciones nuevas necesitan **plugin 0.7.0 y app 0.7.0**. La app 0.7.0
+> tolera un plugin 0.6.x y cae al mazo clásico; la web sigue usando el repaso
+> simple.
 
 ### Compilar
 
@@ -248,7 +285,7 @@ wrapper de Gradle está incluido, así que no hace falta instalar Gradle.
 ```sh
 cd android
 ./gradlew :app:assembleDebug        # Windows: .\gradlew.bat
-./gradlew :app:testDebugUnitTest    # 24 pruebas de descubrimiento, direcciones y JSON
+./gradlew :app:testDebugUnitTest    # 37 pruebas de modelos, rondas y red
 ./gradlew :app:lintDebug
 ```
 
@@ -280,7 +317,7 @@ Detalles que no se ven a simple vista:
 ```sh
 keytool -genkeypair -keystore toolbox.jks -alias toolbox \
         -keyalg RSA -keysize 2048 -validity 10000
-apksigner sign --ks toolbox.jks --out toolbox-app-0.6.0.apk \
+apksigner sign --ks toolbox.jks --out toolbox-app-0.7.0.apk \
         android/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
@@ -416,8 +453,11 @@ Genera `dist/toolbox-<versión>.zip`.
   pero **todavía no se probó en un dispositivo real**: tratala como beta y,
   si algo sale mal, restaurá el respaldo de `toolbox/respaldos/`.
 - **La app Android tampoco se probó en un teléfono real.** Compila, pasan sus
-  24 pruebas y lint queda limpio, pero el primer arranque en hardware está
+  37 pruebas y lint queda limpio, pero el primer arranque en hardware está
   pendiente de confirmación. Si falla, un `adb logcat` alcanza para ubicarlo.
+- **Los mazos y las tandas son nuevos y no se probaron en hardware.** La API
+  está cubierta con pruebas de los módulos Lua y la app con pruebas JVM, pero
+  conviene tratar esta versión como beta.
 - **Probado en un solo modelo** (Kindle Basic 2024, 11.ª gen). Las APIs son
   las abstractas de KOReader, pero falta confirmación en el resto.
 - **Comandos de shell**: si un modelo no trae `free` o `ifconfig`, esa fila
@@ -440,6 +480,9 @@ Genera `dist/toolbox-<versión>.zip`.
   herramientas (se van Reloj, Notas y el código QR). ✅ (beta)
 - **0.6.1** — Arreglo de compatibilidad con KOReader 2025/2026: el modelo del
   equipo pasó de método a campo y el menú Toolbox cerraba KOReader. ✅ (beta)
+- **0.7.0** — Fase 3.2: mazos guardados y fijos, *Mis errores*, listas
+  ordenadas y paginadas, tandas con evaluación intermedia, volver a tarjetas
+  anteriores y guardar las falladas en un mazo. ✅ (beta)
 - **1.0.0** — Fase 4: probar todo en hardware real, firma propia, traducción
   al inglés y lo que falte.
 

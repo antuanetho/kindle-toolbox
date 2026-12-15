@@ -26,7 +26,7 @@ la red local:
   "v": 1,
   "puerto": 8899,
   "dispositivo": "KindleBasic5",
-  "version": "0.6.1"
+  "version": "0.7.0"
 }
 ```
 
@@ -80,26 +80,39 @@ detectar que el servidor es el que esperamos.
 ```json
 {
   "nombre": "Toolbox",
-  "version": "0.2.0",
+  "version": "0.7.0",
   "dispositivo": "KindleBasic5",
   "palabras": 128,
+  "mazos": 4,
   "servidor": 8899
 }
 ```
+
+`mazos` cuenta los fijos (`todas`, `errores`) más los guardados por el usuario.
 
 ---
 
 ## GET /api/mazo
 
-Devuelve el mazo de tarjetas.
+Devuelve el mazo de tarjetas **completo**, para repasar.
 
 | Parámetro | Valores | Defecto | Qué hace |
 |---|---|---|---|
+| `mazo` | `todas` \| `errores` \| `m1`, `m2`… | `todas` | qué palabras entran |
 | `modo` | `todas` \| `pendientes` | `todas` | `pendientes` filtra las que vencen hoy o antes |
+| `orden` | `vencimiento` \| `alfabetico` \| `libro` \| `reciente` \| `mazo` | según el mazo | orden de la lista (ver [Órdenes](#órdenes)) |
+
+`todas` y `errores` son mazos fijos que el plugin arma en cada pedido;
+`m1`, `m2`… son mazos guardados por el usuario (ver
+[`/api/mazos`](#get-apimazos)). Un id inexistente devuelve `404`.
 
 ```json
 {
   "total": 2,
+  "mazo": "m3",
+  "nombre": "Mis errores",
+  "orden": "mazo",
+  "faltantes": 1,
   "palabras": [
     {
       "palabra": "serendipity",
@@ -116,7 +129,16 @@ Devuelve el mazo de tarjetas.
 }
 ```
 
-Campos:
+Campos de la respuesta:
+
+- `mazo` — id resuelto.
+- `nombre` — nombre visible del mazo.
+- `orden` — orden efectivamente aplicado.
+- `faltantes` — palabras del mazo guardado que ya no están en el Vocabulary
+  Builder. Se descartan del repaso, pero se informan para que el cliente no
+  muestre un total que no puede cumplir.
+
+Campos de cada palabra:
 
 - `palabra` — la palabra guardada. Único.
 - `libro` — título del libro donde se buscó (puede ser `null`).
@@ -142,6 +164,236 @@ trae además:
 > **Ojo con las listas vacías.** El codificador JSON de Lua escribe una tabla
 > vacía como `{}`, no como `[]`. En el cliente hay que hacer
 > `Array.isArray(x) ? x : []`.
+
+### Órdenes
+
+| `orden` | Criterio |
+|---|---|
+| `vencimiento` | `due_time` ascendente; primero las que tocan antes |
+| `alfabetico` | palabra A-Z, sin distinguir mayúsculas |
+| `libro` | nombre del libro A-Z y, dentro de cada libro, palabra A-Z |
+| `reciente` | `create_time` descendente; primero las últimas guardadas |
+| `mazo` | el orden en que están guardadas en el mazo. Solo tiene sentido con un mazo guardado; es el defecto de `m1`, `m2`… |
+
+El repaso **no** usa estos órdenes: la app mezcla las tarjetas antes de
+empezar. El orden es para las listas y para consultar.
+
+### Tandas
+
+**Las tandas son lógica del cliente.** La API devuelve el mazo completo y la
+app lo corta cada N palabras (10, 20, 50 o sin repartir), muestra una
+evaluación al terminar cada tanda y ofrece seguir o repetir solo las falladas.
+Así el servidor no guarda estado de una ronda a medias y dos clientes pueden
+repasar a la vez sin pisarse.
+
+---
+
+## GET /api/mazos
+
+Lista todos los mazos: los dos fijos y los guardados por el usuario.
+
+```json
+{
+  "mazos": [
+    {
+      "id": "todas",
+      "nombre": "Todas las palabras",
+      "tipo": "todas",
+      "fijo": true,
+      "palabras": 128,
+      "tamano": 0
+    },
+    {
+      "id": "errores",
+      "nombre": "Mis errores",
+      "tipo": "errores",
+      "fijo": true,
+      "palabras": 6,
+      "tamano": 0
+    },
+    {
+      "id": "m1",
+      "nombre": "Dune",
+      "tipo": "guardado",
+      "fijo": false,
+      "palabras": 24,
+      "tamano": 10,
+      "libro": "Dune",
+      "origen": "libro",
+      "creado": 1765600000
+    }
+  ]
+}
+```
+
+- `tipo` — `todas`, `errores` o `guardado`.
+- `palabras` — cuántas palabras tiene el mazo **ahora**.
+- `tamano` — tamaño de tanda guardado en el mazo. `0` = sin repartir. Es una
+  preferencia para el cliente; la API no reparte nada.
+- `fijo` — los fijos no se pueden renombrar, borrar ni cambiar de tamaño.
+- `libro` — libro del que se armó (puede faltar).
+- `origen` — `errores`, `libro`, `todas` o `manual`.
+- `creado` — timestamp Unix en segundos.
+
+### Mis errores
+
+Es un mazo fijo que **no se guarda como archivo**: se resuelve en cada pedido
+desde `toolbox/progreso.json`. Contiene las palabras cuyo **último repaso fue
+un fallo** (`ultimaSabia: false`). Se ordenan por cantidad de fallos y después
+por fecha del último repaso.
+
+Para `progreso.json` viejos, sin `ultimaSabia`, se usa la aproximación
+"alguna vez la falló" (`falladas > 0`). Es retrocompatible y se corrige sola
+con el próximo repaso.
+
+---
+
+## GET /api/mazos/:id
+
+Devuelve un mazo por id, incluidos `todas` y `errores`.
+
+```json
+{
+  "id": "m1",
+  "nombre": "Dune",
+  "tipo": "guardado",
+  "libro": "Dune",
+  "tamano": 10,
+  "fijo": false,
+  "creado": 1765600000,
+  "origen": "libro",
+  "palabras": 24,
+  "faltantes": 0
+}
+```
+
+`faltantes` es cuántas de las palabras guardadas ya no están en el Vocabulary
+Builder. En los mazos fijos es siempre `0`.
+
+---
+
+## POST /api/mazos
+
+Crea un mazo guardado. `Content-Type: application/json`.
+
+El cuerpo tiene que traer `nombre` y **una** de estas cuatro formas de elegir
+las palabras:
+
+```json
+{ "nombre": "Mis errores de hoy", "desde": "errores", "tamano": 10 }
+```
+
+```json
+{ "nombre": "Dune", "desde": "libro", "libro": "Dune", "tamano": 20 }
+```
+
+```json
+{ "nombre": "Todo el vocabulario", "desde": "todas" }
+```
+
+```json
+{ "nombre": "Palabras sueltas", "palabras": ["apple", "pear"], "tamano": 5 }
+```
+
+- `desde: "errores"` — foto de las palabras que hoy están en *Mis errores*.
+- `desde: "libro"` — todas las palabras de ese libro. `libro` es obligatorio.
+- `desde: "todas"` — todas las palabras del Vocabulary Builder.
+- `palabras` — lista explícita. Se descartan vacías, repetidas y las que
+  superen 120 caracteres. Es lo que usa la app para
+  **"guardar las falladas de esta ronda"**.
+
+Límites: 50 mazos guardados, 5000 palabras por mazo, nombre de 60 caracteres,
+`tamano` entre `0` y `500`. El nombre no puede quedar vacío.
+
+Responde `201 Created` con el mismo objeto que
+[`GET /api/mazos/:id`](#get-apimazosid). Si no se puede crear, `400` con
+`{"error": "..."}`.
+
+> **Un mazo es una foto.** Guarda la lista de palabras, no una consulta. Aunque
+> después borres una palabra del Vocabulary Builder, el mazo la conserva
+> (aparece en `faltantes` y se descarta al repasar). Así "eliminar mazo" tiene
+> sentido y *Mis errores* no cambia solo en medio de una ronda.
+
+Los mazos se guardan en `toolbox/mazos.json` con escritura atómica: se escribe
+un `.tmp` y se renombra. Si se corta la luz a mitad de camino, el archivo viejo
+sigue entero.
+
+---
+
+## PATCH /api/mazos/:id
+
+Cambia el nombre y/o el tamaño de tanda de un mazo guardado.
+
+```json
+{ "nombre": "Dune (capítulos 1-5)", "tamano": 20 }
+```
+
+Los dos campos son opcionales. Responde `200` con el mazo actualizado.
+
+- `404` si el id no existe.
+- `409 Conflict` si es un mazo fijo (`todas`, `errores`): no se edita.
+- `400` si el nombre queda vacío o el tamaño no es un número.
+
+---
+
+## DELETE /api/mazos/:id
+
+Borra un mazo guardado. Las palabras siguen en el Vocabulary Builder.
+
+```json
+{ "ok": true }
+```
+
+- `404` si el id no existe.
+- `409 Conflict` si es un mazo fijo.
+
+---
+
+## GET /api/palabras
+
+Lista paginada de palabras, **sin contexto ni definición**, para ver el
+contenido de un mazo y elegir qué repasar. Es lo que usa la pantalla "ver
+todas las palabras".
+
+| Parámetro | Valores | Defecto | Qué hace |
+|---|---|---|---|
+| `mazo` | `todas` \| `errores` \| id guardado | `todas` | qué mazo listar |
+| `orden` | `vencimiento` \| `alfabetico` \| `libro` \| `reciente` \| `mazo` | según el mazo | ver [Órdenes](#órdenes) |
+| `libro` | nombre exacto | — | solo las palabras de ese libro |
+| `sinLibro` | `1` | — | solo las que no tienen libro |
+| `pagina` | entero ≥ 1 | `1` | página pedida |
+| `tamano` | 1..500 | `50` | palabras por página |
+
+```json
+{
+  "mazo": "todas",
+  "nombre": "Todas las palabras",
+  "orden": "alfabetico",
+  "pagina": 1,
+  "tamano": 50,
+  "total": 128,
+  "paginas": 3,
+  "libros": [
+    { "nombre": "Dune", "total": 12 },
+    { "nombre": null, "total": 3 }
+  ],
+  "palabras": [
+    { "palabra": "apple", "libro": "Dune", "repasos": 4, "racha": 2,
+      "creada": 1765000000, "vence": 1765600000 }
+  ]
+}
+```
+
+- `total` — palabras que cumplen el filtro, no las de esta página.
+- `paginas` — `ceil(total / tamano)`.
+- `libros` — libros presentes **en ese mazo**, con cuántas palabras aporta
+  cada uno. `nombre: null` agrupa las que no tienen libro. Sirve para armar el
+  filtro sin una llamada extra.
+- `palabras` — resumen de cada palabra: `palabra`, `libro`, `repasos`,
+  `racha`, `creada` y `vence`.
+
+Para repasar hay que usar [`/api/mazo`](#get-apimazo), que devuelve el
+contexto y las definiciones cacheadas.
 
 ---
 
@@ -187,9 +439,18 @@ Progreso de repaso guardado por Toolbox (no por KOReader).
 
 ```json
 {
-  "serendipity": { "sabidas": 4, "falladas": 1, "ultima": 1765600123 }
+  "serendipity": {
+    "sabidas": 4,
+    "falladas": 1,
+    "ultima": 1765600123,
+    "ultimaSabia": false
+  }
 }
 ```
+
+`ultimaSabia` es el resultado del último repaso y es lo que arma el mazo fijo
+*Mis errores*. En archivos viejos puede faltar: en ese caso se usa
+`falladas > 0` como aproximación.
 
 ---
 
@@ -287,12 +548,17 @@ conservan los últimos 5). Si no se puede respaldar, no se escribe.
 | Código | Cuándo |
 |---|---|
 | `200` | OK |
+| `201` | Mazo creado |
 | `204` | Sin contenido (`/favicon.ico`) |
-| `400` | Pedido mal formado |
+| `400` | Pedido mal formado o validación fallida |
 | `401` | PIN faltante o incorrecto |
-| `404` | Ruta inexistente |
+| `404` | Ruta o mazo inexistente |
+| `409` | Conflicto: mazo fijo que no se puede editar ni borrar |
 | `500` | Error interno (queda en `koreader.log`) |
 | `503` | Funcionalidad no disponible (sin diccionarios) |
+
+Los `400`, `404` y `409` de mazos traen `{"error": "..."}` con el motivo ya en
+español, listo para mostrar en la app.
 
 ---
 
@@ -301,6 +567,13 @@ conservan los últimos 5). Si no se puede respaldar, no se escribe.
 - **`POST /api/progreso` es el único endpoint con efectos persistentes en
   KOReader.** Todo lo demás es de solo lectura. Si el cliente quiere ser
   conservador, puede ofrecer un modo "solo repasar" y no llamarlo.
+- **Volver a una tarjeta anterior y responder de nuevo es otro repaso**: se
+  manda otro `POST /api/progreso`. La app cuenta sabidas/falladas desde su
+  propia lista de decisiones, no sumando respuestas.
+- **Las tandas y la evaluación intermedia son del cliente.** La API entrega el
+  mazo completo; el cliente decide cortarlo cada N y qué hacer con las
+  falladas (repetirlas o guardarlas en un mazo nuevo con `POST /api/mazos` y
+  `palabras` explícitas).
 - **Descubrimiento**: por UDP en el puerto 8898, sin mDNS ni dependencias (ver
   [Descubrimiento](#descubrimiento)). El PIN sigue siendo obligatorio para
   cualquier dato.

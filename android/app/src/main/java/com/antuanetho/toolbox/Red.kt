@@ -21,6 +21,9 @@ sealed class ErrorRed(mensaje: String, causa: Throwable? = null) : Exception(men
     /** 503: no hay diccionarios instalados en el lector. */
     object SinDiccionarios : ErrorRed("HTTP 503")
 
+    /** 400/404/409 con el motivo en `error`, ya en español. */
+    class Rechazo(val motivo: String) : ErrorRed(motivo)
+
     class Codigo(val codigo: Int) : ErrorRed("HTTP $codigo")
 
     class Conexion(causa: Throwable) : ErrorRed("No se pudo conectar con el Kindle", causa)
@@ -43,6 +46,8 @@ data class Direccion(val host: String, val puerto: Int, val pin: String?) {
 
 private val HOST_VALIDO = Regex("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
 private val PIN_EN_URL = Regex("[?&]pin=(\\d{6})")
+
+private fun codificar(texto: String): String = URLEncoder.encode(texto, "UTF-8")
 
 fun pinDeUrl(entrada: String): String? = PIN_EN_URL.find(entrada)?.groupValues?.get(1)
 
@@ -91,13 +96,29 @@ class Red {
 
     var base: String? = null
 
-    fun mazo(pin: String, soloPendientes: Boolean): Mazo {
-        val ruta = if (soloPendientes) "/api/mazo?modo=pendientes" else "/api/mazo"
+    fun mazo(
+        pin: String,
+        soloPendientes: Boolean,
+        mazo: String? = null,
+        orden: String? = null,
+    ): Mazo {
+        val partes = ArrayList<String>(3)
+        if (soloPendientes) {
+            partes.add("modo=pendientes")
+        }
+        if (!mazo.isNullOrBlank()) {
+            partes.add("mazo=" + codificar(mazo))
+        }
+        if (!orden.isNullOrBlank()) {
+            partes.add("orden=" + codificar(orden))
+        }
+
+        val ruta = if (partes.isEmpty()) "/api/mazo" else "/api/mazo?" + partes.joinToString("&")
         return Mazo.desde(pedir(ruta, pin) ?: throw ErrorRed.Datos())
     }
 
     fun definir(pin: String, palabra: String): Definicion {
-        val consulta = URLEncoder.encode(palabra, "UTF-8")
+        val consulta = codificar(palabra)
         return Definicion.desde(pedir("/api/definir?palabra=$consulta", pin) ?: throw ErrorRed.Datos())
     }
 
@@ -110,6 +131,87 @@ class Red {
         val json = pedir("/api/progreso", pin, metodo = "POST", cuerpo = cuerpo)
             ?: throw ErrorRed.Datos()
         return ResultadoProgreso.desde(json)
+    }
+
+    // --- mazos ------------------------------------------------------------
+
+    fun mazos(pin: String): List<MazoResumen> {
+        val json = pedir("/api/mazos", pin) ?: throw ErrorRed.Datos()
+        return MazoResumen.desdeLista(json)
+    }
+
+    fun palabras(
+        pin: String,
+        mazo: String?,
+        orden: String?,
+        libro: String?,
+        sinLibro: Boolean,
+        pagina: Int,
+        tamano: Int,
+    ): PaginaPalabras {
+        val partes = ArrayList<String>(6)
+        if (!mazo.isNullOrBlank()) {
+            partes.add("mazo=" + codificar(mazo))
+        }
+        if (!orden.isNullOrBlank()) {
+            partes.add("orden=" + codificar(orden))
+        }
+        if (!libro.isNullOrBlank()) {
+            partes.add("libro=" + codificar(libro))
+        } else if (sinLibro) {
+            partes.add("sinLibro=1")
+        }
+        partes.add("pagina=$pagina")
+        partes.add("tamano=$tamano")
+
+        val json = pedir("/api/palabras?" + partes.joinToString("&"), pin)
+            ?: throw ErrorRed.Datos()
+        return PaginaPalabras.desde(json)
+    }
+
+    fun crearMazo(
+        pin: String,
+        nombre: String,
+        desde: String? = null,
+        libro: String? = null,
+        palabras: List<String> = emptyList(),
+        tamano: Int? = null,
+    ): MazoResumen {
+        val cuerpo = JSONObject().put("nombre", nombre)
+        if (!desde.isNullOrBlank()) {
+            cuerpo.put("desde", desde)
+        }
+        if (!libro.isNullOrBlank()) {
+            cuerpo.put("libro", libro)
+        }
+        if (palabras.isNotEmpty()) {
+            cuerpo.put("palabras", org.json.JSONArray(palabras))
+        }
+        if (tamano != null) {
+            cuerpo.put("tamano", tamano)
+        }
+
+        val json = pedir("/api/mazos", pin, metodo = "POST", cuerpo = cuerpo.toString())
+            ?: throw ErrorRed.Datos()
+        return MazoResumen.desde(json)
+    }
+
+    fun editarMazo(pin: String, id: String, nombre: String?, tamano: Int?): MazoResumen {
+        val cuerpo = JSONObject()
+        if (nombre != null) {
+            cuerpo.put("nombre", nombre)
+        }
+        if (tamano != null) {
+            cuerpo.put("tamano", tamano)
+        }
+
+        val json = pedir("/api/mazos/$id", pin, metodo = "PATCH", cuerpo = cuerpo.toString())
+            ?: throw ErrorRed.Datos()
+        return MazoResumen.desde(json)
+    }
+
+    fun borrarMazo(pin: String, id: String) {
+        pedir("/api/mazos/$id", pin, metodo = "DELETE")
     }
 
     private fun pedir(
@@ -151,6 +253,16 @@ class Red {
             when (codigo) {
                 401 -> throw ErrorRed.Pin
                 503 -> throw ErrorRed.SinDiccionarios
+            }
+            if (codigo == 400 || codigo == 404 || codigo == 409) {
+                // El plugin explica en español qué pasó (mazo sin nombre,
+                // mazo fijo, demasiados mazos...). Se muestra tal cual.
+                val motivo = try {
+                    JSONObject(textoRespuesta).optString("error", "")
+                } catch (e: Exception) {
+                    ""
+                }
+                throw ErrorRed.Rechazo(motivo.ifBlank { "El Kindle rechazó el pedido" })
             }
             if (codigo !in 200..299) {
                 throw ErrorRed.Codigo(codigo)

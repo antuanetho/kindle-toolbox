@@ -112,4 +112,93 @@ class ModelosTest {
         assertFalse(resultado.kindle)
         assertEquals("Escritura desactivada", resultado.motivo)
     }
+
+    @Test
+    fun `lista de mazos descarta los que no tienen id`() {
+        val mazos = MazoResumen.desdeLista(
+            JSONObject(
+                """
+                {
+                  "mazos": [
+                    {"id": "todas", "nombre": "Todas las palabras", "tipo": "todas",
+                     "palabras": 120, "tamano": 0, "fijo": true},
+                    {"id": "m3", "nombre": "Mis errores", "tipo": "guardado",
+                     "palabras": 8, "tamano": 10, "fijo": false, "libro": "Dune"},
+                    {"nombre": "sin id"}
+                  ]
+                }
+                """.trimIndent(),
+            ),
+        )
+
+        assertEquals(2, mazos.size)
+        assertEquals("todas", mazos[0].id)
+        assertTrue(mazos[0].fijo)
+        assertEquals(10, mazos[1].tamano)
+        assertEquals("Dune", mazos[1].libro)
+        assertEquals("de Dune · 8 palabras", mazos[1].detalle)
+    }
+
+    @Test
+    fun `mazo sin array de mazos devuelve lista vacia`() {
+        // El codificador de Lua escribe las tablas vacías como `{}`.
+        assertTrue(MazoResumen.desdeLista(JSONObject("""{"mazos":{}}""")).isEmpty())
+        assertTrue(MazoResumen.desdeLista(JSONObject("""{}""")).isEmpty())
+    }
+
+    @Test
+    fun `los libros leen el nombre nulo como sin libro`() {
+        val libros = Libro.desdeLista(
+            JSONObject(
+                """
+                {"libros": [
+                  {"nombre": "Dune", "total": 12},
+                  {"nombre": null, "total": 3}
+                ]}
+                """.trimIndent(),
+            ),
+        )
+
+        assertEquals(2, libros.size)
+        assertEquals("Dune", libros[0].titulo)
+        assertEquals("Sin libro", libros[1].titulo)
+    }
+
+    @Test
+    fun `una pagina de palabras vacia no rompe`() {
+        val pagina = PaginaPalabras.desde(
+            JSONObject(
+                """{"mazo":"m3","nombre":"Mis errores","orden":"mazo",
+                    "pagina":1,"tamano":50,"total":0,"paginas":0,
+                    "libros":{},"palabras":{}}""",
+            ),
+        )
+
+        assertEquals("m3", pagina.mazo)
+        assertEquals("Mis errores", pagina.nombre)
+        assertEquals("mazo", pagina.orden)
+        assertEquals(0, pagina.total)
+        assertTrue(pagina.libros.isEmpty())
+        assertTrue(pagina.palabras.isEmpty())
+    }
+
+    @Test
+    fun `pagina con palabras y repasos`() {
+        val pagina = PaginaPalabras.desde(
+            JSONObject(
+                """
+                {"mazo":"todas","nombre":"Todas las palabras","orden":"alfabetico",
+                 "pagina":2,"tamano":50,"total":120,"paginas":3,
+                 "libros":[{"nombre":"Dune","total":120}],
+                 "palabras":[{"palabra":"apple","libro":"Dune","repasos":4,"racha":2}]}
+                """.trimIndent(),
+            ),
+        )
+
+        assertEquals(120, pagina.total)
+        assertEquals(3, pagina.paginas)
+        assertEquals("apple", pagina.palabras[0].palabra)
+        assertEquals(4, pagina.palabras[0].repasos)
+        assertEquals(2, pagina.palabras[0].racha)
+    }
 }

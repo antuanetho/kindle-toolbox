@@ -15,29 +15,73 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
 
-enum class Pantalla { PIN, INICIO, REPASO, FIN }
-
-data class EstadoRepaso(
-    val cartas: List<Carta> = emptyList(),
-    val indice: Int = 0,
-    val sabidas: Int = 0,
-    val falladas: Int = 0,
-    val sinKindle: Int = 0,
-    val volteada: Boolean = false,
-) {
-    val carta: Carta? get() = cartas.getOrNull(indice)
-    val total: Int get() = cartas.size
+enum class Pantalla {
+    PIN, INICIO, REPASO, ENTRE_TANDAS, FIN, AJUSTES, MAZOS, PALABRAS
 }
 
 /**
- * El estado de la app, calcado del `estado` de toolbox/web/index.html:
- * PIN -> inicio -> repaso -> fin, mazo mezclado, definición al dar vuelta y
- * respuesta que se manda sin bloquear el repaso.
+ * Una ronda de repaso.
  *
- * Lo único que la web no tenía que resolver es dónde está el Kindle: la app lo
- * busca sola en la red (ver [Descubrimiento]) y, una vez que el PIN validó, lo
- * recuerda. A partir de ahí el usuario no vuelve a escribir ni la dirección ni
- * el PIN.
+ * `decisiones[i]` guarda la respuesta de la tarjeta `i` (null = todavía no se
+ * respondió). Así se puede volver atrás sin que los números mientan: las
+ * tarjetas sabidas y falladas se cuentan desde ahí, no con contadores sueltos.
+ *
+ * Cuando el mazo es más grande que `tamanoTanda`, la ronda se reparte en
+ * tandas y entre una y otra se muestra una evaluación.
+ */
+data class EstadoRepaso(
+    val cartas: List<Carta> = emptyList(),
+    val decisiones: List<Boolean?> = emptyList(),
+    val indice: Int = 0,
+    val sinKindle: Int = 0,
+    val volteada: Boolean = false,
+    val tamanoTanda: Int = 0,
+    val tanda: Int = 1,
+    val inicioTanda: Int = 0,
+    val finTanda: Int = 0,
+    val nombreMazo: String? = null,
+    val faltantes: Int = 0,
+) {
+    val carta: Carta? get() = cartas.getOrNull(indice)
+    val total: Int get() = cartas.size
+    val respondidas: Int get() = decisiones.count { it != null }
+    val sabidas: Int get() = decisiones.count { it == true }
+    val falladas: Int get() = decisiones.count { it == false }
+
+    /** El mazo se reparte en tandas solo si hay más tarjetas que el tamaño. */
+    val enTandas: Boolean get() = tamanoTanda > 0 && cartas.size > tamanoTanda
+    val totalTandas: Int
+        get() = if (tamanoTanda <= 0) 1 else (cartas.size + tamanoTanda - 1) / tamanoTanda
+
+    fun cartasEntre(desde: Int, hasta: Int): List<Carta> {
+        val fin = hasta.coerceAtMost(cartas.size)
+        if (desde < 0 || desde >= fin) {
+            return emptyList()
+        }
+        return cartas.subList(desde, fin)
+    }
+
+    fun falladasEntre(desde: Int, hasta: Int): List<Carta> {
+        val fin = hasta.coerceAtMost(cartas.size)
+        val lista = ArrayList<Carta>()
+        for (i in desde until fin) {
+            if (decisiones.getOrNull(i) == false) {
+                lista.add(cartas[i])
+            }
+        }
+        return lista
+    }
+
+    fun falladasTodas(): List<Carta> =
+        cartas.filterIndexed { i, _ -> decisiones.getOrNull(i) == false }
+}
+
+/**
+ * El estado de la app: PIN -> inicio -> repaso -> fin, más los ajustes, la
+ * lista de palabras y los mazos.
+ *
+ * La app no inventa endpoints: todo pasa por [Red], que habla la API de
+ * docs/API.md. Lo único que resuelve sola es dónde está el Kindle.
  */
 class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -47,6 +91,9 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
     var pantalla by mutableStateOf(Pantalla.PIN)
         private set
+
+    /** A dónde vuelve el botón atrás desde los ajustes. */
+    private var volverA = Pantalla.INICIO
 
     /** Kindle encontrado ahora o recordado de la última vez. */
     var kindle by mutableStateOf<Kindle?>(null)
@@ -96,7 +143,70 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
     var repaso by mutableStateOf(EstadoRepaso())
         private set
 
+    // --- mazos y ajustes --------------------------------------------------
+
+    var mazos by mutableStateOf<List<MazoResumen>>(emptyList())
+        private set
+
+    /** Mazo elegido en el inicio para repasar. */
+    var mazoSeleccionado by mutableStateOf("todas")
+        private set
+
+    /** Tamaño de tanda. 0 = repasar todo de una. */
+    var tamanoTanda by mutableIntStateOf(10)
+        private set
+
+    var ordenLista by mutableStateOf("alfabetico")
+        private set
+
+    var libroFiltro by mutableStateOf<String?>(null)
+        private set
+
+    /** El filtro "Sin libro" no es un nombre: se pide aparte. */
+    var soloSinLibro by mutableStateOf(false)
+        private set
+
+    var palabrasLista by mutableStateOf<List<PalabraResumen>>(emptyList())
+        private set
+
+    var libros by mutableStateOf<List<Libro>>(emptyList())
+        private set
+
+    var librosTodos by mutableStateOf<List<Libro>>(emptyList())
+        private set
+
+    var mazoDeLista by mutableStateOf("todas")
+        private set
+
+    var nombreLista by mutableStateOf("Todas las palabras")
+        private set
+
+    var totalLista by mutableIntStateOf(0)
+        private set
+
+    var paginaLista by mutableIntStateOf(0)
+        private set
+
+    var paginasLista by mutableIntStateOf(0)
+        private set
+
+    var cargandoLista by mutableStateOf(false)
+        private set
+
+    var trabajando by mutableStateOf(false)
+        private set
+
+    /** Último aviso ("Mazo creado", "PIN nuevo"...). */
+    var mensaje by mutableStateOf<String?>(null)
+        private set
+
+    var errorAjustes by mutableStateOf<String?>(null)
+        private set
+
     init {
+        mazoSeleccionado = prefs.getString(CLAVE_MAZO, "todas") ?: "todas"
+        tamanoTanda = prefs.getInt(CLAVE_TANDA, 10)
+        ordenLista = prefs.getString(CLAVE_ORDEN, "alfabetico") ?: "alfabetico"
         recordarSesion()
     }
 
@@ -219,6 +329,7 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
                 total = mazo.total
                 resumen = resumenDe(mazo.total)
                 pantalla = Pantalla.INICIO
+                cargarInicio()
             } catch (e: ErrorRed.Pin) {
                 sesionVencida(avisar = avisar401)
             } catch (e: Exception) {
@@ -247,6 +358,10 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         errorConexion = null
         direccionManual = ""
         errorDireccion = null
+        mazos = emptyList()
+        repaso = EstadoRepaso()
+        mensaje = null
+        errorAjustes = null
         prefs.edit {
             remove(CLAVE_PIN)
             remove(CLAVE_HOST)
@@ -317,24 +432,54 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch {
             try {
-                val mazo = conIo { red.mazo(pin, soloPendientes = false) }
-                total = mazo.total
-                resumen = resumenDe(mazo.total)
+                val lista = conIo { red.mazos(pin) }
+                mazos = lista
+                if (lista.none { it.id == mazoSeleccionado }) {
+                    mazoSeleccionado = lista.firstOrNull()?.id ?: "todas"
+                    prefs.edit { putString(CLAVE_MAZO, mazoSeleccionado) }
+                }
+                val elegido = lista.firstOrNull { it.id == mazoSeleccionado }
+                total = elegido?.palabras ?: 0
+                resumen = resumenDe(tamano = total, nombre = elegido?.nombre)
             } catch (e: ErrorRed.Pin) {
                 sesionVencida(avisar401)
             } catch (e: Exception) {
-                // El servidor se apaga solo a los 30 minutos sin uso. El PIN
-                // guardado sigue sirviendo: se busca el Kindle de nuevo y se
-                // entra sin escribirlo.
-                resumen = "No se pudo leer el vocabulario."
-                pantalla = Pantalla.PIN
-                buscar()
+                // Un plugin viejo (0.6.x) no tiene /api/mazos. Se sigue
+                // funcionando con el mazo clásico en vez de romper.
+                try {
+                    val mazo = conIo { red.mazo(pin, soloPendientes = false) }
+                    total = mazo.total
+                    resumen = resumenDe(mazo.total)
+                    mazos = emptyList()
+                } catch (otro: ErrorRed.Pin) {
+                    sesionVencida(avisar401)
+                } catch (otro: Exception) {
+                    // El servidor se apaga solo a los 30 minutos sin uso. El PIN
+                    // guardado sigue sirviendo: se busca el Kindle de nuevo y se
+                    // entra sin escribirlo.
+                    resumen = "No se pudo leer el vocabulario."
+                    pantalla = Pantalla.PIN
+                    buscar()
+                }
             }
         }
     }
 
     fun cambiarSoloPendientes(valor: Boolean) {
         soloPendientes = valor
+    }
+
+    fun elegirMazo(id: String) {
+        mazoSeleccionado = id
+        prefs.edit { putString(CLAVE_MAZO, id) }
+        val elegido = mazos.firstOrNull { it.id == id }
+        total = elegido?.palabras ?: total
+        resumen = resumenDe(total, elegido?.nombre)
+    }
+
+    fun cambiarTamanoTanda(valor: Int) {
+        tamanoTanda = valor
+        prefs.edit { putInt(CLAVE_TANDA, valor) }
     }
 
     fun empezar() {
@@ -345,22 +490,46 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
 
         viewModelScope.launch {
             try {
-                val mazo = conIo { red.mazo(pin, soloPendientes) }
+                val mazo = conIo {
+                    red.mazo(
+                        pin = pin,
+                        soloPendientes = soloPendientes,
+                        mazo = mazoSeleccionado.takeIf { it != "todas" },
+                    )
+                }
                 if (mazo.palabras.isEmpty()) {
                     resumen = "No hay palabras para repasar con ese filtro."
                     return@launch
                 }
 
-                repaso = EstadoRepaso(cartas = mezclar(mazo.palabras))
-                pantalla = Pantalla.REPASO
+                empezarCon(mezclar(mazo.palabras), mazo.nombre, mazo.faltantes)
             } catch (e: ErrorRed.Pin) {
                 sesionVencida(avisar = true)
             } catch (e: Exception) {
-                // La web tampoco dice nada más acá: deja el botón como estaba.
+                errorAjustes = mensajeDe(e)
             } finally {
                 cargandoMazo = false
             }
         }
+    }
+
+    private fun empezarCon(
+        cartas: List<Carta>,
+        nombre: String? = null,
+        faltantes: Int = 0,
+    ) {
+        if (cartas.isEmpty()) {
+            return
+        }
+        val tanda = if (tamanoTanda > 0 && cartas.size > tamanoTanda) tamanoTanda else 0
+        repaso = EstadoRepaso(
+            cartas = cartas,
+            decisiones = List(cartas.size) { null },
+            tamanoTanda = tanda,
+            nombreMazo = nombre,
+            faltantes = faltantes,
+        )
+        pantalla = Pantalla.REPASO
     }
 
     fun volverInicio() {
@@ -371,10 +540,33 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         empezar()
     }
 
+    /** Repasa un mazo guardado sin pasar por el inicio. */
+    fun repasarMazo(id: String) {
+        elegirMazo(id)
+        empezar()
+    }
+
+    fun terminarRonda() {
+        pantalla = Pantalla.FIN
+    }
+
+    /** Desde la evaluación de tanda, vuelve a la última tarjeta vista. */
+    fun ultimaTarjeta() {
+        if (pantalla != Pantalla.ENTRE_TANDAS) {
+            return
+        }
+        val indice = (repaso.finTanda - 1).coerceAtLeast(0)
+        repaso = repaso.copy(indice = indice, volteada = false)
+        pantalla = Pantalla.REPASO
+    }
+
     // --- repaso -----------------------------------------------------------
 
     fun voltear() {
-        if (pantalla != Pantalla.REPASO) {
+        if (pantalla != Pantalla.REPASO && pantalla != Pantalla.ENTRE_TANDAS) {
+            return
+        }
+        if (pantalla == Pantalla.ENTRE_TANDAS) {
             return
         }
         val carta = repaso.carta ?: return
@@ -384,6 +576,18 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         if (nueva) {
             pedirDefinicion(carta)
         }
+    }
+
+    /** Vuelve a la tarjeta anterior para verla o responderla otra vez. */
+    fun anterior() {
+        if (pantalla != Pantalla.REPASO && pantalla != Pantalla.ENTRE_TANDAS) {
+            return
+        }
+        if (repaso.indice <= 0) {
+            return
+        }
+        repaso = repaso.copy(indice = repaso.indice - 1, volteada = false)
+        pantalla = Pantalla.REPASO
     }
 
     private fun pedirDefinicion(carta: Carta) {
@@ -431,10 +635,11 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         }
         val carta = repaso.carta ?: return
 
-        repaso = repaso.copy(
-            sabidas = repaso.sabidas + if (sabia) 1 else 0,
-            falladas = repaso.falladas + if (sabia) 0 else 1,
-        )
+        // Responder de nuevo una tarjeta a la que volviste es un repaso más:
+        // se registra igual, y los números de la ronda se recalculan.
+        val decisiones = repaso.decisiones.toMutableList()
+        decisiones[repaso.indice] = sabia
+        repaso = repaso.copy(decisiones = decisiones)
 
         // Se manda sin bloquear: si falla, el repaso sigue. Si la respuesta no
         // llegó al Vocabulary Builder, se cuenta para avisarlo al final.
@@ -457,10 +662,342 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun avanzar() {
-        val siguiente = repaso.copy(indice = repaso.indice + 1, volteada = false)
-        repaso = siguiente
-        if (siguiente.indice >= siguiente.cartas.size) {
+        val siguiente = repaso.indice + 1
+        if (siguiente >= repaso.total) {
             pantalla = Pantalla.FIN
+            return
+        }
+
+        // Fin de tanda: se muestra la evaluación antes de seguir.
+        if (repaso.enTandas && siguiente % repaso.tamanoTanda == 0) {
+            repaso = repaso.copy(
+                finTanda = siguiente,
+                inicioTanda = siguiente - repaso.tamanoTanda,
+                volteada = false,
+            )
+            pantalla = Pantalla.ENTRE_TANDAS
+            return
+        }
+
+        repaso = repaso.copy(indice = siguiente, volteada = false)
+    }
+
+    fun seguirTanda() {
+        val fin = repaso.finTanda
+        if (fin >= repaso.total) {
+            pantalla = Pantalla.FIN
+            return
+        }
+        repaso = repaso.copy(
+            indice = fin,
+            inicioTanda = fin,
+            tanda = repaso.tanda + 1,
+            finTanda = 0,
+            volteada = false,
+        )
+        pantalla = Pantalla.REPASO
+    }
+
+    /** Repite solo las falladas de la tanda que acaba de terminar. */
+    fun repetirTanda() {
+        val falladas = repaso.falladasEntre(repaso.inicioTanda, repaso.finTanda)
+        if (falladas.isEmpty()) {
+            mensaje = "No fallaste ninguna en esta tanda."
+            return
+        }
+        val tanda = if (repaso.tamanoTanda > 0) {
+            (repaso.finTanda + repaso.tamanoTanda - 1) / repaso.tamanoTanda
+        } else {
+            1
+        }
+        empezarCon(falladas, "Falladas de la tanda $tanda")
+    }
+
+    fun repetirFalladas() {
+        val falladas = repaso.falladasTodas()
+        if (falladas.isEmpty()) {
+            mensaje = "No fallaste ninguna palabra en esta ronda."
+            return
+        }
+        empezarCon(falladas, "Falladas de esta ronda")
+    }
+
+    // --- ajustes, palabras y mazos ----------------------------------------
+
+    fun abrirAjustes() {
+        mensaje = null
+        errorAjustes = null
+        volverA = Pantalla.INICIO
+        pantalla = Pantalla.AJUSTES
+        cargarMazos()
+        cargarLibros()
+    }
+
+    fun abrirMazos() {
+        mensaje = null
+        errorAjustes = null
+        volverA = Pantalla.AJUSTES
+        pantalla = Pantalla.MAZOS
+        cargarMazos()
+        cargarLibros()
+    }
+
+    fun abrirPalabras(mazo: String) {
+        mensaje = null
+        errorAjustes = null
+        mazoDeLista = mazo
+        libroFiltro = null
+        soloSinLibro = false
+        ordenLista = if (mazo == "todas") {
+            prefs.getString(CLAVE_ORDEN, "alfabetico") ?: "alfabetico"
+        } else {
+            "mazo"
+        }
+        volverA = if (pantalla == Pantalla.MAZOS) Pantalla.MAZOS else Pantalla.AJUSTES
+        pantalla = Pantalla.PALABRAS
+        cargarPalabras(pagina = 1, acumular = false)
+    }
+
+    /** Botón atrás (gesto del sistema y botones de la pantalla). */
+    fun atras() {
+        when (pantalla) {
+            Pantalla.INICIO, Pantalla.AJUSTES, Pantalla.REPASO,
+            Pantalla.ENTRE_TANDAS, Pantalla.FIN,
+            -> cargarInicio()
+            Pantalla.MAZOS, Pantalla.PALABRAS -> {
+                if (volverA == Pantalla.MAZOS) {
+                    abrirMazos()
+                } else {
+                    abrirAjustes()
+                }
+            }
+            Pantalla.PIN -> Unit
+        }
+    }
+
+    fun limpiarMensaje() {
+        mensaje = null
+        errorAjustes = null
+    }
+
+    private fun cargarMazos() {
+        viewModelScope.launch {
+            try {
+                val lista = conIo { red.mazos(pin) }
+                mazos = lista
+                if (lista.none { it.id == mazoSeleccionado }) {
+                    mazoSeleccionado = lista.firstOrNull()?.id ?: "todas"
+                    prefs.edit { putString(CLAVE_MAZO, mazoSeleccionado) }
+                }
+            } catch (e: ErrorRed.Pin) {
+                sesionVencida(avisar = true)
+            } catch (e: Exception) {
+                errorAjustes = mensajeDe(e)
+            }
+        }
+    }
+
+    private fun cargarLibros() {
+        viewModelScope.launch {
+            try {
+                val pagina = conIo {
+                    red.palabras(
+                        pin = pin,
+                        mazo = "todas",
+                        orden = "alfabetico",
+                        libro = null,
+                        sinLibro = false,
+                        pagina = 1,
+                        tamano = 1,
+                    )
+                }
+                librosTodos = pagina.libros
+            } catch (e: Exception) {
+                // Sin libros no se puede armar un mazo por libro, pero el
+                // resto de los ajustes sigue funcionando.
+            }
+        }
+    }
+
+    fun cambiarOrdenLista(orden: String) {
+        ordenLista = orden
+        if (mazoDeLista == "todas") {
+            prefs.edit { putString(CLAVE_ORDEN, orden) }
+        }
+        cargarPalabras(pagina = 1, acumular = false)
+    }
+
+    fun filtrarLibro(libro: String?) {
+        libroFiltro = libro
+        soloSinLibro = false
+        cargarPalabras(pagina = 1, acumular = false)
+    }
+
+    fun filtrarSinLibro() {
+        libroFiltro = null
+        soloSinLibro = true
+        cargarPalabras(pagina = 1, acumular = false)
+    }
+
+    fun cargarMas() {
+        if (cargandoLista || paginaLista >= paginasLista) {
+            return
+        }
+        cargarPalabras(pagina = paginaLista + 1, acumular = true)
+    }
+
+    private fun cargarPalabras(pagina: Int, acumular: Boolean) {
+        if (cargandoLista) {
+            return
+        }
+        cargandoLista = true
+        errorAjustes = null
+
+        viewModelScope.launch {
+            try {
+                val resultado = conIo {
+                    red.palabras(
+                        pin = pin,
+                        mazo = mazoDeLista,
+                        orden = ordenLista,
+                        libro = libroFiltro,
+                        sinLibro = soloSinLibro,
+                        pagina = pagina,
+                        tamano = TAMANO_PAGINA,
+                    )
+                }
+                nombreLista = resultado.nombre
+                totalLista = resultado.total
+                paginaLista = resultado.pagina
+                paginasLista = resultado.paginas
+                libros = resultado.libros
+                palabrasLista = if (acumular) {
+                    palabrasLista + resultado.palabras
+                } else {
+                    resultado.palabras
+                }
+            } catch (e: ErrorRed.Pin) {
+                sesionVencida(avisar = true)
+            } catch (e: Exception) {
+                errorAjustes = mensajeDe(e)
+            } finally {
+                cargandoLista = false
+            }
+        }
+    }
+
+    // --- acciones sobre mazos ---------------------------------------------
+
+    fun crearMazoConErrores(nombre: String) {
+        crearMazo(nombre = nombre, desde = "errores", libro = null, palabras = emptyList())
+    }
+
+    fun crearMazoConTodas(nombre: String) {
+        crearMazo(nombre = nombre, desde = "todas", libro = null, palabras = emptyList())
+    }
+
+    fun crearMazoDeLibro(nombre: String, libro: String) {
+        crearMazo(nombre = nombre, desde = "libro", libro = libro, palabras = emptyList())
+    }
+
+    fun crearMazoConFalladas(nombre: String) {
+        val palabras = repaso.falladasTodas().map { it.palabra }
+        if (palabras.isEmpty()) {
+            mensaje = "No hay falladas para guardar."
+            return
+        }
+        crearMazo(nombre = nombre, desde = null, libro = null, palabras = palabras)
+    }
+
+    private fun crearMazo(
+        nombre: String,
+        desde: String?,
+        libro: String?,
+        palabras: List<String>,
+    ) {
+        if (trabajando) {
+            return
+        }
+        trabajando = true
+        mensaje = null
+        errorAjustes = null
+
+        viewModelScope.launch {
+            try {
+                val mazo = conIo {
+                    red.crearMazo(
+                        pin = pin,
+                        nombre = nombre,
+                        desde = desde,
+                        libro = libro,
+                        palabras = palabras,
+                        tamano = tamanoTanda.takeIf { it > 0 },
+                    )
+                }
+                mensaje = "Mazo «${mazo.nombre}» creado con ${mazo.palabras} palabras."
+                cargarMazos()
+            } catch (e: ErrorRed.Pin) {
+                sesionVencida(avisar = true)
+            } catch (e: Exception) {
+                errorAjustes = mensajeDe(e)
+            } finally {
+                trabajando = false
+            }
+        }
+    }
+
+    fun renombrarMazo(id: String, nombre: String) {
+        editarMazo(id, nombre, tamano = null, aviso = "Mazo renombrado.")
+    }
+
+    fun cambiarTamanoDeMazo(id: String, tamano: Int) {
+        editarMazo(id, nombre = null, tamano = tamano, aviso = "Tamaño de tanda guardado.")
+    }
+
+    private fun editarMazo(id: String, nombre: String?, tamano: Int?, aviso: String) {
+        if (trabajando) {
+            return
+        }
+        trabajando = true
+        errorAjustes = null
+
+        viewModelScope.launch {
+            try {
+                conIo { red.editarMazo(pin, id, nombre, tamano) }
+                mensaje = aviso
+                cargarMazos()
+            } catch (e: ErrorRed.Pin) {
+                sesionVencida(avisar = true)
+            } catch (e: Exception) {
+                errorAjustes = mensajeDe(e)
+            } finally {
+                trabajando = false
+            }
+        }
+    }
+
+    fun borrarMazo(id: String) {
+        if (trabajando) {
+            return
+        }
+        trabajando = true
+        errorAjustes = null
+
+        viewModelScope.launch {
+            try {
+                conIo { red.borrarMazo(pin, id) }
+                if (mazoSeleccionado == id) {
+                    elegirMazo("todas")
+                }
+                mensaje = "Mazo borrado."
+                cargarMazos()
+            } catch (e: ErrorRed.Pin) {
+                sesionVencida(avisar = true)
+            } catch (e: Exception) {
+                errorAjustes = mensajeDe(e)
+            } finally {
+                trabajando = false
+            }
         }
     }
 
@@ -471,16 +1008,30 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         repaso = repaso.copy(cartas = lista)
     }
 
-    private fun resumenDe(cantidad: Int): String = when (cantidad) {
-        0 -> "No hay palabras guardadas todavía."
-        1 -> "Hay 1 palabra guardada."
-        else -> "Hay $cantidad palabras guardadas."
+    private fun resumenDe(tamano: Int, nombre: String? = null): String {
+        val cuantas = when (tamano) {
+            0 -> "No hay palabras guardadas todavía."
+            1 -> "Hay 1 palabra guardada."
+            else -> "Hay $tamano palabras guardadas."
+        }
+        if (nombre == null || tamano == 0) {
+            return cuantas
+        }
+        return "$nombre: $tamano palabras."
+    }
+
+    private fun mensajeDe(error: Exception): String = when (error) {
+        is ErrorRed.Rechazo -> error.motivo
+        is ErrorRed.Conexion -> "El Kindle no responde. Revisá que Flashcards siga abierto."
+        is ErrorRed.Pin -> "El PIN no es válido. Mirá el que muestra el Kindle."
+        is ErrorRed.SinDiccionarios -> "No hay diccionarios instalados en el Kindle."
+        else -> "No se pudo completar la operación. Probá de nuevo."
     }
 
     /**
      * Fisher-Yates, igual que la web. El mazo del Kindle viene ordenado por
      * fecha de vencimiento y repasar siempre en el mismo orden sería una
-     * trampa.
+     * trampa. El orden alfabético se usa para las listas, no para repasar.
      */
     private fun mezclar(lista: List<Carta>): List<Carta> {
         val copia = lista.toMutableList()
@@ -500,5 +1051,9 @@ class RepasoViewModel(app: Application) : AndroidViewModel(app) {
         const val CLAVE_PUERTO = "puerto"
         const val CLAVE_PIN = "pin"
         const val CLAVE_DISPOSITIVO = "dispositivo"
+        const val CLAVE_MAZO = "mazo"
+        const val CLAVE_TANDA = "tanda"
+        const val CLAVE_ORDEN = "orden"
+        const val TAMANO_PAGINA = 50
     }
 }

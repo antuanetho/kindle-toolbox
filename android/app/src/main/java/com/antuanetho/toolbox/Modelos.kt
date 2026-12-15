@@ -45,7 +45,12 @@ data class Carta(
 
 enum class ErrorDefinicion { SIN_DICCIONARIOS, OTRO }
 
-data class Mazo(val total: Int, val palabras: List<Carta>) {
+data class Mazo(
+    val total: Int,
+    val palabras: List<Carta>,
+    val nombre: String? = null,
+    val faltantes: Int = 0,
+) {
     companion object {
         fun desde(json: JSONObject): Mazo {
             // El codificador JSON de Lua escribe una tabla vacía como `{}`, así
@@ -66,7 +71,12 @@ data class Mazo(val total: Int, val palabras: List<Carta>) {
             // `total` es el del Kindle. Si faltara, el largo de la lista es una
             // aproximación honesta.
             val total = if (json.has("total")) json.optInt("total", lista.size) else lista.size
-            return Mazo(total, lista)
+            return Mazo(
+                total = total,
+                palabras = lista,
+                nombre = texto(json, "nombre"),
+                faltantes = json.optInt("faltantes", 0),
+            )
         }
     }
 }
@@ -97,6 +107,132 @@ data class ResultadoProgreso(
             // caso no hay nada que avisar.
             val kindle = !json.has("kindle") || json.optBoolean("kindle", true)
             return ResultadoProgreso(kindle = kindle, motivo = texto(json, "motivo"))
+        }
+    }
+}
+
+// --- mazos y listas ------------------------------------------------------
+
+/** Un mazo tal como lo lista `GET /api/mazos`. */
+data class MazoResumen(
+    val id: String,
+    val nombre: String,
+    val tipo: String,
+    val palabras: Int,
+    val tamano: Int,
+    val fijo: Boolean,
+    val libro: String? = null,
+) {
+    companion object {
+        fun desde(json: JSONObject) = MazoResumen(
+            id = json.optString("id", ""),
+            nombre = texto(json, "nombre") ?: "Mazo",
+            tipo = texto(json, "tipo") ?: "guardado",
+            palabras = json.optInt("palabras", 0),
+            tamano = json.optInt("tamano", 0),
+            fijo = json.optBoolean("fijo", false),
+            libro = texto(json, "libro"),
+        )
+
+        fun desdeLista(json: JSONObject): List<MazoResumen> {
+            val array = json.optJSONArray("mazos") ?: return emptyList()
+            val lista = ArrayList<MazoResumen>(array.length())
+            for (i in 0 until array.length()) {
+                val objeto = array.optJSONObject(i) ?: continue
+                val mazo = desde(objeto)
+                if (mazo.id.isNotBlank()) {
+                    lista.add(mazo)
+                }
+            }
+            return lista
+        }
+    }
+
+    /** Texto corto para la lista de mazos. */
+    val detalle: String
+        get() {
+            val cuantas = if (palabras == 1) "1 palabra" else "$palabras palabras"
+            val tipoTexto = when (tipo) {
+                "todas" -> "todo el vocabulario"
+                "errores" -> "las que fallaste"
+                else -> libro?.let { "de $it" } ?: "guardado"
+            }
+            return "$tipoTexto · $cuantas"
+        }
+}
+
+data class Libro(val nombre: String?, val total: Int) {
+    val titulo: String get() = nombre ?: "Sin libro"
+
+    companion object {
+        fun desdeLista(json: JSONObject): List<Libro> {
+            val array = json.optJSONArray("libros") ?: return emptyList()
+            val lista = ArrayList<Libro>(array.length())
+            for (i in 0 until array.length()) {
+                val objeto = array.optJSONObject(i) ?: continue
+                lista.add(
+                    Libro(
+                        nombre = texto(objeto, "nombre"),
+                        total = objeto.optInt("total", 0),
+                    ),
+                )
+            }
+            return lista
+        }
+    }
+}
+
+/** Una palabra en las listas: sin contexto ni definición. */
+data class PalabraResumen(
+    val palabra: String,
+    val libro: String?,
+    val repasos: Int,
+    val racha: Int,
+) {
+    companion object {
+        fun desde(json: JSONObject) = PalabraResumen(
+            palabra = json.optString("palabra", ""),
+            libro = texto(json, "libro"),
+            repasos = json.optInt("repasos", 0),
+            racha = json.optInt("racha", 0),
+        )
+    }
+}
+
+/** Una página de `GET /api/palabras`. */
+data class PaginaPalabras(
+    val mazo: String,
+    val nombre: String,
+    val orden: String,
+    val pagina: Int,
+    val paginas: Int,
+    val total: Int,
+    val libros: List<Libro>,
+    val palabras: List<PalabraResumen>,
+) {
+    companion object {
+        fun desde(json: JSONObject): PaginaPalabras {
+            val array = json.optJSONArray("palabras")
+            val lista = ArrayList<PalabraResumen>(array?.length() ?: 0)
+            if (array != null) {
+                for (i in 0 until array.length()) {
+                    val objeto = array.optJSONObject(i) ?: continue
+                    val palabra = PalabraResumen.desde(objeto)
+                    if (palabra.palabra.isNotBlank()) {
+                        lista.add(palabra)
+                    }
+                }
+            }
+            return PaginaPalabras(
+                mazo = json.optString("mazo", "todas"),
+                nombre = texto(json, "nombre") ?: "Todas las palabras",
+                orden = json.optString("orden", "vencimiento"),
+                pagina = json.optInt("pagina", 1),
+                paginas = json.optInt("paginas", 0),
+                total = json.optInt("total", lista.size),
+                libros = Libro.desdeLista(json),
+                palabras = lista,
+            )
         }
     }
 }

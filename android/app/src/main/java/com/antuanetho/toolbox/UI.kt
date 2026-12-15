@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -60,15 +61,15 @@ import androidx.compose.ui.unit.sp
 
 // Los colores y las medidas salen de toolbox/web/index.html. La app nativa no
 // inventa un lenguaje visual nuevo: es la misma pantalla, con dedo.
-private val Fondo = Color(0xFFF6F6F4)
-private val Tinta = Color(0xFF141414)
-private val Tenue = Color(0xFF6B6B6B)
-private val Linea = Color(0xFFE2E2DE)
-private val Acento = Color(0xFF2563EB)
-private val Rojo = Color(0xFFB42318)
+internal val Fondo = Color(0xFFF6F6F4)
+internal val Tinta = Color(0xFF141414)
+internal val Tenue = Color(0xFF6B6B6B)
+internal val Linea = Color(0xFFE2E2DE)
+internal val Acento = Color(0xFF2563EB)
+internal val Rojo = Color(0xFFB42318)
 
-private val Forma = RoundedCornerShape(20.dp)
-private val FormaBoton = RoundedCornerShape(14.dp)
+internal val Forma = RoundedCornerShape(20.dp)
+internal val FormaBoton = RoundedCornerShape(14.dp)
 
 private val Esquema = androidx.compose.material3.lightColorScheme(
     primary = Tinta,
@@ -89,16 +90,21 @@ fun ToolboxApp(vm: RepasoViewModel, pedirPermisoRed: () -> Unit) {
         Surface(modifier = Modifier.fillMaxSize(), color = Fondo) {
             Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
                 // En la web existe el botón "atrás" del navegador; acá el gesto
-                // del sistema hace lo mismo: abandonar la ronda vuelve al inicio.
-                BackHandler(enabled = vm.pantalla == Pantalla.REPASO || vm.pantalla == Pantalla.FIN) {
-                    vm.volverInicio()
+                // del sistema hace lo mismo. En el PIN se deja libre para que
+                // el gesto cierre la app.
+                BackHandler(enabled = vm.pantalla != Pantalla.PIN) {
+                    vm.atras()
                 }
 
                 when (vm.pantalla) {
                     Pantalla.PIN -> PantallaPin(vm, pedirPermisoRed)
                     Pantalla.INICIO -> PantallaInicio(vm)
                     Pantalla.REPASO -> PantallaRepaso(vm)
+                    Pantalla.ENTRE_TANDAS -> PantallaEntreTandas(vm)
                     Pantalla.FIN -> PantallaFin(vm)
+                    Pantalla.AJUSTES -> PantallaAjustes(vm)
+                    Pantalla.MAZOS -> PantallaMazos(vm)
+                    Pantalla.PALABRAS -> PantallaPalabras(vm)
                 }
             }
         }
@@ -263,47 +269,94 @@ private fun FilaBusqueda(texto: String) {
 
 @Composable
 private fun PantallaInicio(vm: RepasoViewModel) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Titulo("Flashcards", modifier = Modifier.weight(1f))
+            TextButton(onClick = vm::abrirAjustes) {
+                Text("⚙ Ajustes", fontSize = 14.sp, color = Tenue)
+            }
+        }
+
+        Texto(vm.resumen)
+        vm.kindle?.let { kindle ->
+            val nombre = kindle.dispositivo ?: "Kindle"
+            Texto("$nombre · ${kindle.texto}", tamano = 13.sp)
+        }
+        Avisos(vm)
+
+        if (vm.mazos.size > 1) {
+            Texto("Mazo para repasar", tamano = 13.sp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                vm.mazos.forEach { mazo ->
+                    Chip(
+                        texto = mazo.nombre,
+                        seleccionado = mazo.id == vm.mazoSeleccionado,
+                        onClick = { vm.elegirMazo(mazo.id) },
+                    )
+                }
+            }
+        }
+
+        Texto("Tandas", tamano = 13.sp)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Titulo("Flashcards")
-            Texto(vm.resumen)
-            vm.kindle?.let { kindle ->
-                val nombre = kindle.dispositivo ?: "Kindle"
-                Texto("$nombre · ${kindle.texto}", tamano = 13.sp)
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = vm.soloPendientes,
-                    onCheckedChange = vm::cambiarSoloPendientes,
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = Acento,
-                        uncheckedColor = Tenue,
-                        checkmarkColor = Color.White,
-                    ),
-                )
-                Texto(
-                    "Solo las que tocan hoy",
-                    tamano = 15.sp,
-                    modifier = Modifier.clickable { vm.cambiarSoloPendientes(!vm.soloPendientes) },
+            tamanosDeTanda.forEach { tamano ->
+                Chip(
+                    texto = etiquetaTanda(tamano),
+                    seleccionado = vm.tamanoTanda == tamano,
+                    onClick = { vm.cambiarTamanoTanda(tamano) },
                 )
             }
-
-            Boton(
-                texto = if (vm.cargandoMazo) "Cargando…" else "Empezar",
-                habilitado = vm.total > 0 && !vm.cargandoMazo,
-                onClick = vm::empezar,
-            )
-            BotonSecundario("Cambiar de Kindle", onClick = vm::pedirPin)
         }
+        if (vm.tamanoTanda > 0) {
+            Texto(
+                "Si el mazo tiene más palabras, al terminar cada tanda ves cómo " +
+                    "te fue y podés repetir solo las falladas.",
+                tamano = 13.sp,
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(
+                checked = vm.soloPendientes,
+                onCheckedChange = vm::cambiarSoloPendientes,
+                colors = CheckboxDefaults.colors(
+                    checkedColor = Acento,
+                    uncheckedColor = Tenue,
+                    checkmarkColor = Color.White,
+                ),
+            )
+            Texto(
+                "Solo las que tocan hoy",
+                tamano = 15.sp,
+                modifier = Modifier.clickable { vm.cambiarSoloPendientes(!vm.soloPendientes) },
+            )
+        }
+
+        Boton(
+            texto = if (vm.cargandoMazo) "Cargando…" else "Empezar",
+            habilitado = vm.total > 0 && !vm.cargandoMazo,
+            onClick = vm::empezar,
+        )
+        BotonSecundario("Cambiar de Kindle", onClick = vm::pedirPin)
     }
 }
 
@@ -321,8 +374,18 @@ private fun PantallaRepaso(vm: RepasoViewModel) {
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            val tandaActual = if (estado.tamanoTanda > 0) {
+                estado.indice / estado.tamanoTanda + 1
+            } else {
+                1
+            }
             Text(
-                text = "${estado.indice + 1} / ${estado.cartas.size}",
+                text = if (estado.enTandas) {
+                    "Tanda $tandaActual/${estado.totalTandas} · " +
+                        "${estado.indice + 1} / ${estado.cartas.size}"
+                } else {
+                    "${estado.indice + 1} / ${estado.cartas.size}"
+                },
                 fontSize = 13.sp,
                 color = Tenue,
             )
@@ -354,6 +417,26 @@ private fun PantallaRepaso(vm: RepasoViewModel) {
                     colorFondo = Acento,
                     onClick = { vm.responder(true) },
                 )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                onClick = vm::anterior,
+                enabled = estado.indice > 0,
+            ) {
+                Text(
+                    text = "← Anterior",
+                    fontSize = 14.sp,
+                    color = if (estado.indice > 0) Acento else Linea,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = vm::volverInicio) {
+                Text("Salir", fontSize = 14.sp, color = Tenue)
             }
         }
     }
@@ -522,45 +605,75 @@ private fun Barra(progreso: Float, modifier: Modifier = Modifier) {
 @Composable
 private fun PantallaFin(vm: RepasoViewModel) {
     val estado = vm.repaso
+    var guardandoMazo by rememberSaveable { mutableStateOf(false) }
 
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            Titulo("Ronda terminada")
+    if (guardandoMazo) {
+        DialogoNombreMazo(
+            titulo = "Guardar las falladas",
+            etiqueta = "Nombre del mazo",
+            valorInicial = "Falladas de hoy",
+            confirmar = "Crear mazo",
+            onCancelar = { guardandoMazo = false },
+            onConfirmar = { nombre ->
+                guardandoMazo = false
+                vm.crearMazoConFalladas(nombre)
+            },
+        )
+    }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                Cifra(estado.sabidas, "sabidas")
-                Cifra(estado.falladas, "a repasar")
-            }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Titulo("Ronda terminada")
 
-            Texto(
-                if (estado.falladas == 0) {
-                    "Ronda perfecta. Las palabras que sabías vuelven más adelante."
-                } else {
-                    "Las que fallaste conviene verlas de nuevo hoy."
-                },
-            )
-
-            if (estado.sinKindle > 0) {
-                TextoError(avisoSinKindle(estado.sinKindle))
-            }
-
-            Boton("Otra ronda", onClick = vm::otraRonda)
-            BotonSecundario("Volver", onClick = vm::volverInicio)
+        Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+            Cifra(estado.sabidas, "sabidas")
+            Cifra(estado.falladas, "a repasar")
         }
+
+        Texto(
+            if (estado.falladas == 0) {
+                "Ronda perfecta. Las palabras que sabías vuelven más adelante."
+            } else {
+                "Las que fallaste conviene verlas de nuevo hoy."
+            },
+        )
+
+        if (estado.sinKindle > 0) {
+            TextoError(avisoSinKindle(estado.sinKindle))
+        }
+        Avisos(vm)
+
+        if (estado.falladas > 0) {
+            Boton(
+                texto = "Repetir las falladas",
+                colorFondo = Acento,
+                onClick = vm::repetirFalladas,
+            )
+            BotonSecundario(
+                texto = "Guardar las falladas en un mazo",
+                onClick = { guardandoMazo = true },
+            )
+        }
+        BotonSecundario(
+            texto = if (estado.falladas > 0) "Otra ronda completa" else "Otra ronda",
+            onClick = vm::otraRonda,
+        )
+        BotonSecundario("Volver", onClick = vm::volverInicio)
     }
 }
 
 // --- piezas --------------------------------------------------------------
 
 @Composable
-private fun Titulo(texto: String) {
+internal fun Titulo(texto: String, modifier: Modifier = Modifier) {
     Text(
         text = texto,
+        modifier = modifier,
         fontSize = 26.sp,
         lineHeight = 32.sp,
         fontWeight = FontWeight.Bold,
@@ -570,7 +683,7 @@ private fun Titulo(texto: String) {
 }
 
 @Composable
-private fun Texto(
+internal fun Texto(
     texto: String,
     modifier: Modifier = Modifier,
     tamano: androidx.compose.ui.unit.TextUnit = 15.sp,
@@ -585,7 +698,7 @@ private fun Texto(
 }
 
 @Composable
-private fun TextoError(texto: String) {
+internal fun TextoError(texto: String) {
     Text(
         text = texto,
         fontSize = 14.sp,
@@ -595,7 +708,7 @@ private fun TextoError(texto: String) {
 }
 
 @Composable
-private fun Cifra(valor: Int, etiqueta: String) {
+internal fun Cifra(valor: Int, etiqueta: String) {
     Column {
         Text(
             text = valor.toString(),
@@ -614,7 +727,7 @@ private fun Cifra(valor: Int, etiqueta: String) {
 }
 
 @Composable
-private fun Boton(
+internal fun Boton(
     texto: String,
     modifier: Modifier = Modifier,
     habilitado: Boolean = true,
@@ -639,7 +752,7 @@ private fun Boton(
 }
 
 @Composable
-private fun BotonSecundario(
+internal fun BotonSecundario(
     texto: String,
     modifier: Modifier = Modifier,
     habilitado: Boolean = true,
@@ -663,8 +776,35 @@ private fun BotonSecundario(
     }
 }
 
+/** Opción compacta: mazos, orden de la lista, filtros y tamaño de tanda. */
 @Composable
-private fun coloresDeCampo() = OutlinedTextFieldDefaults.colors(
+internal fun Chip(
+    texto: String,
+    seleccionado: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val forma = RoundedCornerShape(99.dp)
+    Box(
+        modifier = modifier
+            .clip(forma)
+            .background(if (seleccionado) Acento else Color.White)
+            .border(1.dp, if (seleccionado) Acento else Linea, forma)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = texto,
+            fontSize = 13.sp,
+            color = if (seleccionado) Color.White else Tinta,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+internal fun coloresDeCampo() = OutlinedTextFieldDefaults.colors(
     focusedBorderColor = Acento,
     unfocusedBorderColor = Linea,
     focusedContainerColor = Color.White,
@@ -674,10 +814,16 @@ private fun coloresDeCampo() = OutlinedTextFieldDefaults.colors(
     unfocusedTextColor = Tinta,
 )
 
+/** Los tamaños de tanda que ofrece la app. 0 = no repartir. */
+internal val tamanosDeTanda = listOf(0, 10, 20, 50)
+
+internal fun etiquetaTanda(tamano: Int): String =
+    if (tamano <= 0) "Sin repartir" else "$tamano por tanda"
+
 // --- texto ---------------------------------------------------------------
 
 /** Igual que `recortar` de la web: una línea, sin espacios de más. */
-private fun recortar(texto: String, maximo: Int): String {
+internal fun recortar(texto: String, maximo: Int): String {
     val limpio = texto.trim().replace(Regex("\\s+"), " ")
     if (limpio.length <= maximo) {
         return limpio

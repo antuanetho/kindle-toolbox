@@ -4,6 +4,60 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.7.0] - 2026-12-14
+
+Fase 3.2: mazos, tandas y repaso hacia atrás.
+
+El repaso deja de ser una sola lista plana. Desde la app se elige un mazo, se
+ven todas las palabras, se ordena por vencimiento, alfabéticamente, por libro o
+por fecha, y un mazo grande se reparte en tandas con una evaluación en el
+medio. También se pueden guardar en un mazo las palabras falladas.
+
+### Agregado
+
+- **Mazos guardados** (`toolbox/mazos.json`): crear, renombrar, cambiar el
+  tamaño de tanda y borrar. Un mazo guarda una *foto* de palabras, así no
+  cambia solo en medio de una ronda.
+- **Mazos fijos**: *Todas las palabras* y *Mis errores*. Los arma el plugin en
+  cada pedido y no se editan ni se borran.
+- **"Mis errores"** usa `ultimaSabia` de `toolbox/progreso.json`: son las
+  palabras cuyo **último** repaso fue un fallo. Los archivos viejos se leen con
+  la aproximación `falladas > 0`.
+- **Orígenes de mazo**: las palabras falladas, todas las de un libro, todo el
+  vocabulario o una lista explícita (`palabras`). Este último es el que usa
+  **"guardar las falladas de esta ronda"**.
+- **`/api/mazos`** (listar, crear), **`/api/mazos/:id`** (ver, editar, borrar)
+  y **`/api/palabras`** (lista paginada con filtro por libro y `sinLibro`).
+- **Órdenes**: `vencimiento`, `alfabetico`, `libro`, `reciente` y `mazo` (el
+  orden guardado). El repaso sigue mezclado: el orden es para las listas.
+- **Tandas en la app**: 10, 20, 50 o sin repartir, con evaluación al terminar
+  cada tanda, opción de seguir y de repetir solo las falladas.
+- **Volver a tarjetas anteriores** desde el repaso. Responder de nuevo cuenta
+  como otro repaso y los números se recalculan desde las decisiones, sin
+  contadores paralelos que mientan.
+- Pantalla de **ajustes** (engranaje en el inicio), **mazos** con diálogos y
+  **lista de palabras** paginada.
+
+### Cambiado
+
+- **`GET /api/mazo`** acepta `mazo` y `orden`, y devuelve `mazo`, `nombre`,
+  `orden` y `faltantes` (palabras del mazo que ya no están en el Vocabulary
+  Builder).
+- **`POST /api/progreso`** guarda `ultimaSabia` además de los contadores.
+- El panel del Kindle muestra la cantidad de mazos guardados y de palabras
+  falladas.
+- El descubrimiento UDP informa la versión `0.7.0`.
+
+### Notas
+
+- La API 0.7.0 necesita **plugin 0.7.0 y app 0.7.0** para las funciones nuevas.
+  La app 0.7.0 tolera un plugin 0.6.x y cae al mazo clásico; el plugin 0.7.0
+  sigue atendiendo a la app 0.6.0.
+- **Sin probar en hardware todavía.** Las tandas, los mazos y el volver atrás
+  están verificados con pruebas unitarias y con el servidor simulado, pero no
+  en un Kindle real. Se publica como beta.
+- 37 pruebas unitarias y `lintDebug` sin avisos.
+
 ## [0.6.1] - 2026-12-14
 
 Compatibilidad con KOReader 2025/2026 y el menú Toolbox.

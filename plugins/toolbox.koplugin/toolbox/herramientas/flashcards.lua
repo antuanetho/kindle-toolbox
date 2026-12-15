@@ -8,8 +8,8 @@ desde el navegador del celular.
 El celular no habla con KOReader: habla con una API HTTP mínima, documentada
 en docs/API.md. La app web y la app Android consumen esa misma API.
 
-Solo lectura sobre la base de vocabulario. El progreso de repaso se guarda
-en un JSON propio, aparte.
+Solo lectura sobre la base de vocabulario. El progreso de repaso y los mazos
+guardados viven en JSON propios, aparte.
 --]]
 
 local KeyValuePage = require("ui/widget/keyvaluepage")
@@ -20,6 +20,7 @@ local Almacen = require("toolbox.almacen")
 local Descubrimiento = require("toolbox.descubrimiento")
 local Diccionario = require("toolbox.diccionario")
 local Dispositivo = require("toolbox.dispositivo")
+local Mazos = require("toolbox.mazos")
 local Red = require("toolbox.red")
 local Repaso = require("toolbox.repaso")
 local Servidor = require("toolbox.servidor")
@@ -31,6 +32,11 @@ local PUERTO = 8899
 local ARCHIVO_PROGRESO = "progreso.json"
 local ARCHIVO_AJUSTES = "ajustes.json"
 
+-- Paginado de las listas. 50 entra cómodo en un pedido y alcanza para ver la
+-- pantalla llena; el celular pide más cuando el usuario baja.
+local PALABRAS_POR_PAGINA = 50
+local MAXIMO_POR_PAGINA = 500
+
 local Herramienta = {
     id = "flashcards",
     nombre = _("Flashcards (vocabulario)"),
@@ -38,9 +44,13 @@ local Herramienta = {
     orden = 40,
 }
 
---------------------------------------------------------------------------
+-- Mazos que no se guardan: se resuelven en cada pedido.
+local MAZO_TODAS = "todas"
+local MAZO_ERRORES = "errores"
+
+-------------------------------------------------------------------------
 -- Progreso propio (nunca tocamos la base de KOReader)
---------------------------------------------------------------------------
+-------------------------------------------------------------------------
 
 local function leerProgreso()
     local texto = Almacen.leer(Almacen.ruta(ARCHIVO_PROGRESO))
@@ -58,9 +68,9 @@ local function guardarProgreso(datos)
     Almacen.escribir(Almacen.ruta(ARCHIVO_PROGRESO), json.encode(datos))
 end
 
---------------------------------------------------------------------------
+-------------------------------------------------------------------------
 -- Ajustes (el PIN se guarda entre sesiones)
---------------------------------------------------------------------------
+-------------------------------------------------------------------------
 
 local function leerAjustes()
     local texto = Almacen.leer(Almacen.ruta(ARCHIVO_AJUSTES))
@@ -103,9 +113,286 @@ local function nuevoPin()
     return pin
 end
 
---------------------------------------------------------------------------
+-------------------------------------------------------------------------
+-- Mazos
+-------------------------------------------------------------------------
+
+--[[--
+Palabras de "mis errores": aquellas cuyo último repaso fue un fallo.
+
+`ultimaSabia` es nuevo; para progreso.json viejos (sin ese campo) se cae a
+"alguna vez la falló", que es la mejor aproximación disponible.
+--]]
+local function palabrasDeErrores()
+    local progreso = leerProgreso()
+
+    local entradas = {}
+    for palabra, entrada in pairs(progreso) do
+        if type(entrada) == "table" and type(palabra) == "string" then
+            local fallo
+            if entrada.ultimaSabia ~= nil then
+                fallo = entrada.ultimaSabia == false
+            else
+                fallo = (tonumber(entrada.falladas) or 0) > 0
+            end
+
+            if fallo then
+                table.insert(entradas, {
+                    palabra = palabra,
+                    falladas = tonumber(entrada.falladas) or 0,
+                    ultima = tonumber(entrada.ultima) or 0,
+                })
+            end
+        end
+    end
+
+    -- Primero las que más se fallaron, después las más recientes.
+    table.sort(entradas, function(a, b)
+        if a.falladas ~= b.falladas then
+            return a.falladas > b.falladas
+        end
+        if a.ultima ~= b.ultima then
+            return a.ultima > b.ultima
+        end
+        return a.palabra:lower() < b.palabra:lower()
+    end)
+
+    local lista = {}
+    for _, entrada in ipairs(entradas) do
+        table.insert(lista, entrada.palabra)
+    end
+    return lista
+end
+
+--[[--
+Resuelve un id de mazo. Devuelve una tabla con nombre, palabras (nil = todas
+las del Vocabulary Builder), tamaño de tanda sugerido y si es fijo.
+
+Devuelve nil si el id no existe.
+--]]
+local function resolverMazo(id)
+    if not id or id == "" or id == MAZO_TODAS then
+        return {
+            id = MAZO_TODAS,
+            nombre = _("Todas las palabras"),
+            tipo = "todas",
+            fijo = true,
+            tamano = 0,
+        }
+    end
+
+    if id == MAZO_ERRORES then
+        return {
+            id = MAZO_ERRORES,
+            nombre = _("Mis errores"),
+            tipo = "errores",
+            fijo = true,
+            tamano = 0,
+            palabras = palabrasDeErrores(),
+        }
+    end
+
+    local mazo = Mazos.buscar(id)
+    if not mazo then
+        return nil
+    end
+
+    return {
+        id = mazo.id,
+        nombre = mazo.nombre,
+        tipo = "guardado",
+        fijo = false,
+        tamano = tonumber(mazo.tamano) or 0,
+        libro = mazo.libro,
+        creado = mazo.creado,
+        origen = mazo.origen,
+        palabras = mazo.palabras,
+    }
+end
+
+-- Los mazos fijos no se pueden editar ni borrar.
+local function esFijo(mazo)
+    return mazo == nil or mazo.fijo == true
+end
+
+-------------------------------------------------------------------------
 -- API
---------------------------------------------------------------------------
+-------------------------------------------------------------------------
+
+local function paginaDe(pedido)
+    local pagina = tonumber(pedido.parametros.pagina) or 1
+    pagina = math.max(1, math.floor(pagina))
+
+    local tamano = tonumber(pedido.parametros.tamano) or PALABRAS_POR_PAGINA
+    tamano = math.floor(tamano)
+    if tamano < 1 then
+        tamano = PALABRAS_POR_PAGINA
+    end
+    tamano = math.min(tamano, MAXIMO_POR_PAGINA)
+
+    return pagina, tamano
+end
+
+-- Campos de una palabra para las listas (sin contexto ni definición: son
+-- miles y el celular solo necesita el nombre).
+local function resumen(fila)
+    return {
+        palabra = fila.palabra,
+        libro = fila.libro,
+        repasos = fila.repasos,
+        racha = fila.racha,
+        vence = fila.vence,
+        creada = fila.creada,
+    }
+end
+
+local function librosDelMazo(mazo, opciones)
+    if mazo.palabras == nil then
+        return Vocabulario.libros()
+    end
+
+    -- Para un mazo guardado los libros se derivan de sus propias palabras.
+    local cuenta = {}
+    local orden = {}
+    for _, fila in ipairs(Vocabulario.listar{
+        palabras = mazo.palabras,
+        orden = "mazo",
+    }) do
+        local nombre = fila.libro
+        local clave = nombre or ""
+        if not cuenta[clave] then
+            cuenta[clave] = { nombre = nombre, total = 0 }
+            table.insert(orden, clave)
+        end
+        cuenta[clave].total = cuenta[clave].total + 1
+    end
+
+    local lista = {}
+    for _, clave in ipairs(orden) do
+        table.insert(lista, cuenta[clave])
+    end
+    table.sort(lista, function(a, b)
+        if a.total ~= b.total then
+            return a.total > b.total
+        end
+        return tostring(a.nombre or "") < tostring(b.nombre or "")
+    end)
+    return lista
+end
+
+local function datosDelMazo(mazo)
+    local total
+    local faltantes = 0
+
+    if mazo.palabras == nil then
+        total = Vocabulario.contar()
+    else
+        total = Vocabulario.total{ palabras = mazo.palabras }
+        faltantes = math.max(0, #mazo.palabras - total)
+    end
+
+    return {
+        id = mazo.id,
+        nombre = mazo.nombre,
+        tipo = mazo.tipo,
+        libro = mazo.libro,
+        tamano = mazo.tamano or 0,
+        fijo = mazo.fijo == true,
+        creado = mazo.creado,
+        origen = mazo.origen,
+        palabras = total,
+        faltantes = faltantes,
+    }
+end
+
+local function listaDeMazos()
+    local lista = {}
+
+    table.insert(lista, {
+        id = MAZO_TODAS,
+        nombre = _("Todas las palabras"),
+        tipo = "todas",
+        fijo = true,
+        tamano = 0,
+        palabras = Vocabulario.contar(),
+    })
+
+    table.insert(lista, {
+        id = MAZO_ERRORES,
+        nombre = _("Mis errores"),
+        tipo = "errores",
+        fijo = true,
+        tamano = 0,
+        palabras = #palabrasDeErrores(),
+    })
+
+    for _, mazo in ipairs(Mazos.listar()) do
+        table.insert(lista, {
+            id = mazo.id,
+            nombre = mazo.nombre,
+            tipo = "guardado",
+            fijo = false,
+            tamano = tonumber(mazo.tamano) or 0,
+            libro = mazo.libro,
+            origen = mazo.origen,
+            creado = mazo.creado,
+            palabras = #(mazo.palabras or {}),
+        })
+    end
+
+    return lista
+end
+
+-- Arma el mazo de repaso: palabras completas, con definiciones cacheadas.
+local function mazoDeRepaso(pedido)
+    local id = pedido.parametros.mazo
+    local mazo = resolverMazo(id)
+    if not mazo then
+        return nil, 404, json.encode({ error = _("No existe ese mazo") })
+    end
+
+    -- Los mazos guardados conservan el orden en que se crearon; los armados
+    -- usan el vencimiento, que es lo que tiene sentido para repasar.
+    local orden = pedido.parametros.orden
+    if not orden then
+        orden = mazo.palabras and "mazo" or "vencimiento"
+    end
+
+    local palabras = Vocabulario.listar{
+        palabras = mazo.palabras,
+        soloPendientes = pedido.parametros.modo == "pendientes",
+        orden = orden,
+    }
+
+    -- Adjuntamos solo lo que ya está en caché. Nunca disparamos sdcv desde
+    -- acá: bloquearía la interfaz por cada palabra del mazo.
+    for _, carta in ipairs(palabras) do
+        local guardada = Diccionario.definicionCacheada(carta.palabra)
+        if guardada then
+            if guardada.definicion then
+                carta.definicion = guardada.definicion
+                carta.diccionario = guardada.diccionario
+                carta.otras = guardada.otras
+            elseif guardada.sin_resultado then
+                carta.sin_resultado = true
+            end
+        end
+    end
+
+    local faltantes = 0
+    if mazo.palabras then
+        faltantes = math.max(0, #mazo.palabras - #palabras)
+    end
+
+    return json.encode({
+        total = #palabras,
+        mazo = mazo.id,
+        nombre = mazo.nombre,
+        orden = Vocabulario.orden(orden),
+        faltantes = faltantes,
+        palabras = palabras,
+    })
+end
 
 local function construirRutas(ctx)
     return {
@@ -115,34 +402,176 @@ local function construirRutas(ctx)
                 version = ctx.version,
                 dispositivo = Dispositivo.modelo(),
                 palabras = Vocabulario.contar(),
+                mazos = #Mazos.listar() + 2,
                 servidor = ctx.servidor.puerto,
             })
         end,
 
         ["GET /api/mazo"] = function(pedido)
-            local palabras = Vocabulario.listar{
-                soloPendientes = pedido.parametros.modo == "pendientes",
+            local cuerpo, codigo, error = mazoDeRepaso(pedido)
+            if not cuerpo then
+                return codigo, "json", error
+            end
+            return 200, "json", cuerpo
+        end,
+
+        ["GET /api/palabras"] = function(pedido)
+            local mazo = resolverMazo(pedido.parametros.mazo)
+            if not mazo then
+                return 404, "json", json.encode({ error = _("No existe ese mazo") })
+            end
+
+            local pagina, tamano = paginaDe(pedido)
+            local orden = pedido.parametros.orden
+                or (mazo.palabras and "mazo" or "vencimiento")
+
+            local opciones = {
+                palabras = mazo.palabras,
+                orden = orden,
+                libro = pedido.parametros.libro,
+                sinLibro = pedido.parametros.sinLibro == "1",
             }
 
-            -- Adjuntamos solo lo que ya está en caché. Nunca disparamos sdcv
-            -- desde acá: bloquearía la interfaz por cada palabra del mazo.
-            for _, carta in ipairs(palabras) do
-                local guardada = Diccionario.definicionCacheada(carta.palabra)
-                if guardada then
-                    if guardada.definicion then
-                        carta.definicion = guardada.definicion
-                        carta.diccionario = guardada.diccionario
-                        carta.otras = guardada.otras
-                    elseif guardada.sin_resultado then
-                        carta.sin_resultado = true
-                    end
-                end
+            local total = Vocabulario.total(opciones)
+            local palabras = Vocabulario.listar({
+                palabras = opciones.palabras,
+                orden = opciones.orden,
+                libro = opciones.libro,
+                sinLibro = opciones.sinLibro,
+                limite = tamano,
+                desplazamiento = (pagina - 1) * tamano,
+            })
+
+            local lista = {}
+            for _, fila in ipairs(palabras) do
+                table.insert(lista, resumen(fila))
             end
 
             return 200, "json", json.encode({
-                total = #palabras,
-                palabras = palabras,
+                mazo = mazo.id,
+                nombre = mazo.nombre,
+                orden = Vocabulario.orden(orden),
+                pagina = pagina,
+                tamano = tamano,
+                total = total,
+                paginas = math.ceil(total / tamano),
+                libros = librosDelMazo(mazo, opciones),
+                palabras = lista,
             })
+        end,
+
+        ["GET /api/mazos"] = function()
+            return 200, "json", json.encode({ mazos = listaDeMazos() })
+        end,
+
+        ["POST /api/mazos"] = function(pedido)
+            local ok, datos = pcall(json.decode, pedido.cuerpo or "")
+            if not ok or type(datos) ~= "table" then
+                return 400, "json", json.encode({ error = _("Cuerpo inválido") })
+            end
+
+            local palabras
+            local origen = "manual"
+            local libro = nil
+
+            if type(datos.palabras) == "table" then
+                palabras = datos.palabras
+            elseif datos.desde == MAZO_ERRORES then
+                palabras = palabrasDeErrores()
+                origen = MAZO_ERRORES
+            elseif datos.desde == "libro" then
+                if type(datos.libro) ~= "string" or datos.libro == "" then
+                    return 400, "json", json.encode({
+                        error = _("Falta el libro"),
+                    })
+                end
+                libro = datos.libro
+                origen = "libro"
+                local filas = Vocabulario.listar{
+                    libro = libro,
+                    orden = "alfabetico",
+                }
+                palabras = {}
+                for _, fila in ipairs(filas) do
+                    table.insert(palabras, fila.palabra)
+                end
+            elseif datos.desde == MAZO_TODAS then
+                origen = MAZO_TODAS
+                local filas = Vocabulario.listar{ orden = "alfabetico" }
+                palabras = {}
+                for _, fila in ipairs(filas) do
+                    table.insert(palabras, fila.palabra)
+                end
+            else
+                return 400, "json", json.encode({
+                    error = _("Falta palabras o un origen de mazo"),
+                })
+            end
+
+            local mazo, motivo = Mazos.crear(
+                datos.nombre, palabras, datos.tamano, origen, libro)
+            if not mazo then
+                return 400, "json", json.encode({ error = motivo })
+            end
+
+            return 201, "json", json.encode(datosDelMazo(resolverMazo(mazo.id)))
+        end,
+
+        ["GET /api/mazos/:id"] = function(pedido)
+            local id = pedido.ruta and pedido.ruta.id
+            local mazo = resolverMazo(id)
+            if not mazo then
+                return 404, "json", json.encode({ error = _("No existe ese mazo") })
+            end
+            return 200, "json", json.encode(datosDelMazo(mazo))
+        end,
+
+        ["PATCH /api/mazos/:id"] = function(pedido)
+            local id = pedido.ruta and pedido.ruta.id
+            local mazo = resolverMazo(id)
+            if not mazo then
+                return 404, "json", json.encode({ error = _("No existe ese mazo") })
+            end
+            if esFijo(mazo) then
+                return 409, "json", json.encode({
+                    error = _("Ese mazo no se puede cambiar"),
+                })
+            end
+
+            local ok, datos = pcall(json.decode, pedido.cuerpo or "")
+            if not ok or type(datos) ~= "table" then
+                return 400, "json", json.encode({ error = _("Cuerpo inválido") })
+            end
+
+            local actualizado, motivo = Mazos.actualizar(id, {
+                nombre = datos.nombre,
+                tamano = datos.tamano,
+            })
+            if not actualizado then
+                return 400, "json", json.encode({ error = motivo })
+            end
+
+            return 200, "json", json.encode(datosDelMazo(resolverMazo(id)))
+        end,
+
+        ["DELETE /api/mazos/:id"] = function(pedido)
+            local id = pedido.ruta and pedido.ruta.id
+            local mazo = resolverMazo(id)
+            if not mazo then
+                return 404, "json", json.encode({ error = _("No existe ese mazo") })
+            end
+            if esFijo(mazo) then
+                return 409, "json", json.encode({
+                    error = _("Ese mazo no se puede borrar"),
+                })
+            end
+
+            local ok, motivo = Mazos.borrar(id)
+            if not ok then
+                return 400, "json", json.encode({ error = motivo })
+            end
+
+            return 200, "json", json.encode({ ok = true })
         end,
 
         ["GET /api/definir"] = function(pedido)
@@ -197,6 +626,8 @@ local function construirRutas(ctx)
                 entrada.falladas = (entrada.falladas or 0) + 1
             end
             entrada.ultima = os.time()
+            -- Para el mazo "Mis errores": solo cuenta la última respuesta.
+            entrada.ultimaSabia = sabia
 
             progreso[palabra] = entrada
             guardarProgreso(progreso)
@@ -220,9 +651,9 @@ local function construirRutas(ctx)
     }
 end
 
---------------------------------------------------------------------------
+-------------------------------------------------------------------------
 -- Pantalla
---------------------------------------------------------------------------
+-------------------------------------------------------------------------
 
 local function mostrarPanel(ctx)
     local url = ctx.servidor:url()
@@ -236,6 +667,8 @@ local function mostrarPanel(ctx)
             { _("PIN para la app"), ctx.servidor.pin },
             { _("Abrir en el navegador"), url },
             { _("Palabras guardadas"), tostring(Vocabulario.contar()) },
+            { _("Mazos guardados"), tostring(#Mazos.listar()) },
+            { _("Palabras falladas"), tostring(#palabrasDeErrores()) },
             { _("Diccionario"), Diccionario.disponible() and _("disponible") or _("no instalado") },
             { _("Repaso guardado en el Kindle"), estadoRepaso },
             { _("Se detiene solo"), _("a los 30 min sin uso o al suspender") },
@@ -302,7 +735,7 @@ local function iniciar(ctx)
     mostrarPanel(ctx)
 end
 
---------------------------------------------------------------------------
+-------------------------------------------------------------------------
 
 function Herramienta.abrir(ctx)
     if ctx.servidor and ctx.servidor.activa then

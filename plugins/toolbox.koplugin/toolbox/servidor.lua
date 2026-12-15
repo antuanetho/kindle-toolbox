@@ -35,11 +35,13 @@ local INACTIVIDAD = 30 * 60
 
 local RAZONES = {
     [200] = "OK",
+    [201] = "Created",
     [204] = "No Content",
     [400] = "Bad Request",
     [401] = "Unauthorized",
     [404] = "Not Found",
     [405] = "Method Not Allowed",
+    [409] = "Conflict",
     [500] = "Internal Server Error",
     [503] = "Service Unavailable",
 }
@@ -277,6 +279,49 @@ function Servidor:_autorizado(datos, parametros)
     return recibido == self.pin
 end
 
+--[[--
+Busca el manejador de una ruta. Primero la coincidencia exacta
+("GET /api/mazo"); si no hay, prueba las rutas con parámetros
+("GET /api/mazos/:id") y devuelve los valores capturados.
+
+Los segmentos literales se escapan: una ruta como /api/mazos/:id no tiene
+comodines de patrón Lua más allá del `:nombre`.
+--]]
+function Servidor:_buscarRuta(metodo, camino)
+    local exacto = self.rutas[metodo .. " " .. camino]
+    if exacto then
+        return exacto, nil
+    end
+
+    for clave, manejador in pairs(self.rutas) do
+        local metodoRuta, caminoRuta = clave:match("^(%u+) (.+)$")
+        if metodoRuta == metodo and caminoRuta:find(":", 1, true) then
+            local nombres = {}
+            local partes = {}
+            for parte in caminoRuta:gmatch("[^/]+") do
+                local nombre = parte:match("^:(.+)$")
+                if nombre then
+                    table.insert(nombres, nombre)
+                    table.insert(partes, "([^/]+)")
+                else
+                    table.insert(partes, (parte:gsub("%p", "%%%0")))
+                end
+            end
+
+            local coincidencias = { camino:match("^/" .. table.concat(partes, "/") .. "$") }
+            if #coincidencias == #nombres and #nombres > 0 then
+                local valores = {}
+                for i, nombre in ipairs(nombres) do
+                    valores[nombre] = urlDecode(coincidencias[i])
+                end
+                return manejador, valores
+            end
+        end
+    end
+
+    return nil, nil
+end
+
 function Servidor:_cuerpo(datos)
     local _, fin = datos:find("\r?\n\r?\n")
     if not fin then
@@ -312,7 +357,7 @@ function Servidor:_alRecibir(datos, cliente)
         return self:_responder(cliente, 401, "json", '{"error":"PIN incorrecto"}')
     end
 
-    local manejador = self.rutas[metodo .. " " .. camino]
+    local manejador, ruta = self:_buscarRuta(metodo, camino)
     if not manejador then
         return self:_responder(cliente, 404, "json", '{"error":"No existe"}')
     end
@@ -320,6 +365,7 @@ function Servidor:_alRecibir(datos, cliente)
     local ok, codigo, tipo, cuerpo = pcall(manejador, {
         metodo = metodo,
         camino = camino,
+        ruta = ruta,
         parametros = parametros,
         cuerpo = self:_cuerpo(datos),
     })
