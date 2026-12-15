@@ -8,7 +8,7 @@ repaso escrito de vuelta en la base de KOReader.
 Está pensado para funcionar en **cualquier dispositivo que corra KOReader**
 (Kindle, Kobo, PocketBook, Android…), no solo en el modelo de quien lo escribió.
 
-> **Estado: plugin 0.8.0 + app 0.8.0.** El plugin levanta un servidor HTTP
+> **Estado: plugin 0.8.1 + app 0.8.1.** El plugin levanta un servidor HTTP
 > mientras mirás Flashcards y se apaga solo; la app Android lo encuentra en la
 > red y **con el PIN alcanza**: no hay que escribir direcciones ni volver a
 > iniciar sesión. Desde la app se organizan las palabras en **mazos**, se
@@ -249,13 +249,13 @@ listas ordenadas, tandas con evaluación y volver a tarjetas anteriores.
 
 ### Instalar
 
-1. Descargá `toolbox-app-0.8.0.apk` desde
+1. Descargá `toolbox-app-0.8.1.apk` desde
    [**Releases**](https://github.com/antuanetho/kindle-toolbox/releases).
 2. Abrila en el teléfono y aceptá instalar desde esa fuente.
 3. O por USB, con `adb`:
 
    ```sh
-   adb install toolbox-app-0.8.0.apk
+   adb install toolbox-app-0.8.1.apk
    ```
 
 El APK es de **depuración**, firmado con la clave de depuración de Android:
@@ -312,10 +312,10 @@ navegador saca la dirección de la URL y una app nativa no tiene de dónde
 sacarla, así que la busca por UDP en la red local (ver
 [`docs/API.md`](docs/API.md#descubrimiento)) y se acuerda del PIN.
 
-> Las funciones nuevas necesitan **plugin 0.8.0 y app 0.8.0**. La app 0.8.0
-> sigue sincronizando palabras, mazos y progreso con un plugin 0.7.0; solo la
-> descarga de definiciones para usar sin conexión necesita el plugin nuevo. La
-> web sigue usando el repaso simple.
+> Las funciones nuevas necesitan **plugin 0.8.0 o posterior y app 0.8.0 o
+> posterior**. La app 0.8.x sigue sincronizando palabras, mazos y progreso con
+> un plugin 0.7.0; solo la descarga de definiciones para usar sin conexión
+> necesita el plugin nuevo. La web sigue usando el repaso simple.
 
 ### Compilar
 
@@ -360,7 +360,7 @@ Detalles que no se ven a simple vista:
 ```sh
 keytool -genkeypair -keystore toolbox.jks -alias toolbox \
         -keyalg RSA -keysize 2048 -validity 10000
-apksigner sign --ks toolbox.jks --out toolbox-app-0.8.0.apk \
+apksigner sign --ks toolbox.jks --out toolbox-app-0.8.1.apk \
         android/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
@@ -532,6 +532,9 @@ Genera `dist/toolbox-<versión>.zip`.
 - **0.8.0** — Fase 3.3: repaso sin el Kindle. Copia local en SQLite, cola de
   respuestas, sincronización y definiciones en lote para bajar al teléfono.
   ✅ (beta)
+- **0.8.1** — Arreglo del servidor al reabrir Flashcards: el socket TCP se
+  reutiliza en vez de cerrarse y volver a pedir el puerto, y hay un reintento
+  corto si el sistema todavía no lo soltó. ✅ (beta)
 - **1.0.0** — Fase 4: probar todo en hardware real, firma propia, traducción
   al inglés y lo que falte.
 

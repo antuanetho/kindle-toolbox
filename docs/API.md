@@ -26,7 +26,7 @@ la red local:
   "v": 1,
   "puerto": 8899,
   "dispositivo": "KindleBasic5",
-  "version": "0.8.0"
+  "version": "0.8.1"
 }
 ```
 
@@ -80,7 +80,7 @@ detectar que el servidor es el que esperamos.
 ```json
 {
   "nombre": "Toolbox",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "dispositivo": "KindleBasic5",
   "palabras": 128,
   "mazos": 4,

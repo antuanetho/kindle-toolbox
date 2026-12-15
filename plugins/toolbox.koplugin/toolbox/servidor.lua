@@ -75,6 +75,21 @@ end
 -- Ciclo de vida
 --------------------------------------------------------------------------
 
+--[[--
+¿El socket TCP que escucha sigue vivo?
+
+Si `SimpleTCPServer` está creado pero su `server` ya se cerró (por ejemplo
+porque KOReader lo detuvo al suspender), hay que pedir el puerto de nuevo. Si
+sigue abierto, se reutiliza tal cual.
+--]]
+local function socketVivo(objeto)
+    if not objeto or not objeto.server then
+        return false
+    end
+    local ok, descriptor = pcall(objeto.server.getfd, objeto.server)
+    return ok and type(descriptor) == "number" and descriptor >= 0
+end
+
 function Servidor:iniciar()
     if self.activa then
         return true
@@ -86,18 +101,29 @@ function Servidor:iniciar()
         return false, _("Esta versión de KOReader no trae el servidor TCP integrado.")
     end
 
-    self.socket = SimpleTCPServer:new{
-        host = "*",
-        port = self.puerto,
-        receiveCallback = function(datos, cliente)
-            self:_alRecibir(datos, cliente)
-        end,
-    }
+    --[[--
+    El socket se reutiliza entre "detener" y "reabrir". Cerrar y volver a
+    pedir el puerto 8899 en el Kindle falla con "address already in use"
+    mientras el sistema termina de soltar las conexiones anteriores (pasa al
+    salir de Flashcards, agregar una palabra y volver a entrar).
 
-    local arrancado, err = self.socket:start()
-    if not arrancado then
-        self.socket = nil
-        return false, err
+    Solo se crea uno nuevo si el anterior está cerrado o no existe.
+    --]]
+    if not socketVivo(self.socket) then
+        self:_cerrarSocket()
+        self.socket = SimpleTCPServer:new{
+            host = "*",
+            port = self.puerto,
+            receiveCallback = function(datos, cliente)
+                self:_alRecibir(datos, cliente)
+            end,
+        }
+
+        local arrancado, err = self.socket:start()
+        if not arrancado then
+            self.socket = nil
+            return false, err
+        end
     end
 
     self:_abrirFirewall()
@@ -105,6 +131,7 @@ function Servidor:iniciar()
     local okZMQ, consulta = pcall(UIManager.insertZMQ, UIManager, self.socket)
     if not okZMQ then
         self:_apagar()
+        self:_cerrarSocket()
         return false, tostring(consulta)
     end
     self.consulta = consulta
@@ -141,6 +168,37 @@ function Servidor:detener()
     logger.info("Toolbox: servidor detenido")
 end
 
+--[[--
+Cierra de verdad el socket TCP. Solo se usa cuando hay que descartar la
+instancia (fallo al arrancar) o al salir del todo. Para "detener" no: el
+socket se conserva para poder reabrir sin volver a pedir el puerto.
+--]]
+function Servidor:_cerrarSocket()
+    if not self.socket then
+        return
+    end
+
+    -- SimpleTCPServer:stop() falla si su `server` ya es nil (KOReader pudo
+    -- haberlo cerrado). Se protege y, además, se cierra la referencia directa
+    -- para no dejar el puerto tomado.
+    pcall(function()
+        self.socket:stop()
+    end)
+    pcall(function()
+        if self.socket.server then
+            self.socket.server:close()
+        end
+    end)
+
+    self.socket.server = nil
+    self.socket = nil
+end
+
+--[[--
+Apaga el servicio sin soltar el puerto: saca el socket del bucle de
+UIManager, cierra el firewall y detiene el descubrimiento. El socket TCP queda
+escuchando pero nadie lo atiende, así reabrir es inmediato y sin conflictos.
+--]]
 function Servidor:_apagar()
     self:_cerrarFirewall()
     self:_cancelarApagado()
@@ -158,11 +216,17 @@ function Servidor:_apagar()
         pcall(UIManager.removeZMQ, UIManager, self.consulta)
         self.consulta = nil
     end
+end
 
-    if self.socket then
-        pcall(self.socket.stop, self.socket)
-        self.socket = nil
-    end
+--[[--
+Apagado definitivo: además de detener, libera el socket. Se llama cuando la
+instancia se descarta por un error, no en el uso normal.
+--]]
+function Servidor:cerrar()
+    self:_apagar()
+    self:_cerrarSocket()
+    self.activa = false
+    logger.info("Toolbox: servidor cerrado")
 end
 
 --[[--

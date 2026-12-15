@@ -4,6 +4,28 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.8.1] - 2026-12-15
+
+Arreglo del servidor al reabrir Flashcards.
+
+Al salir de Flashcards, agregar una palabra y volver a entrar, el plugin podía
+mostrar *"no se pudo iniciar el servidor… address already in use"*. El servidor
+cerraba el socket al detenerse y, en el Kindle, el puerto seguía tomado un
+instante. Ahora el socket se **conserva y se reutiliza** entre detener y
+reabrir; solo se vuelve a pedir el puerto si el anterior ya no existe. Además,
+si el primer intento falla, se reintenta una vez a los 2 segundos.
+
+### Corregido
+
+- Reabrir Flashcards después de agregar una palabra ya no falla con
+  `address already in use`.
+- El socket se cierra de verdad solo cuando se descarta la instancia por un
+  error o al salir del todo, no en cada detención.
+
+### Cambiado
+
+- El descubrimiento UDP informa la versión `0.8.1`.
+
 ## [0.8.0] - 2026-12-15
 
 Fase 3.3: repasar sin el Kindle.

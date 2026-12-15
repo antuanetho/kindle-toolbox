@@ -760,7 +760,7 @@ local function mostrarPanel(ctx)
     UIManager:show(panel)
 end
 
-local function iniciar(ctx)
+local function iniciar(ctx, reintento)
     local ip = Red.ipLocal()
     if not ip then
         UI.error(_("No se pudo detectar la dirección IP.") .. "\n" ..
@@ -786,6 +786,23 @@ local function iniciar(ctx)
 
     local ok, err = ctx.servidor:iniciar()
     if not ok then
+        --[[--
+        Si el puerto quedó tomado un instante (el sistema todavía no soltó una
+        conexión anterior), un reintento corto lo resuelve sin molestar. Solo
+        se reintenta una vez; si sigue fallando, se muestra el error.
+        --]]
+        if reintento and not ctx.servidor.reintentando then
+            ctx.servidor.reintentando = true
+            UIManager:scheduleIn(2, function()
+                if ctx.servidor then
+                    ctx.servidor.reintentando = false
+                end
+                iniciar(ctx, false)
+            end)
+            return
+        end
+
+        ctx.servidor:cerrar()
         ctx.servidor = nil
         UI.error(_("No se pudo iniciar el servidor.") .. "\n\n" .. tostring(err))
         return
@@ -802,6 +819,11 @@ function Herramienta.abrir(ctx)
         return
     end
 
+    -- Ya hay un reintento en camino: no encolamos otro ni mostramos error.
+    if ctx.servidor and ctx.servidor.reintentando then
+        return
+    end
+
     if Vocabulario.contar() == 0 then
         UI.error(_("No hay palabras guardadas en el Vocabulary Builder.") .. "\n\n" ..
             _("Buscá palabras en el diccionario y guardalas primero."))
@@ -812,10 +834,10 @@ function Herramienta.abrir(ctx)
     -- arrancamos derecho: evita pasar por el camino de corrutinas del
     -- network manager cuando no hace falta.
     if NetworkMgr:isOnline() then
-        iniciar(ctx)
+        iniciar(ctx, true)
     else
         NetworkMgr:runWhenOnline(function()
-            iniciar(ctx)
+            iniciar(ctx, true)
         end)
     end
 end
