@@ -788,16 +788,17 @@ local function iniciar(ctx, reintento)
     if not ok then
         --[[--
         Si el puerto quedó tomado un instante (el sistema todavía no soltó una
-        conexión anterior), un reintento corto lo resuelve sin molestar. Solo
-        se reintenta una vez; si sigue fallando, se muestra el error.
+        conexión anterior), se reintenta hasta tres veces, con 2 s entre
+        intento e intento. Si sigue fallando, se muestra el error.
         --]]
-        if reintento and not ctx.servidor.reintentando then
+        local intentos = reintento or 0
+        if intentos > 1 and not ctx.servidor.reintentando then
             ctx.servidor.reintentando = true
             UIManager:scheduleIn(2, function()
                 if ctx.servidor then
                     ctx.servidor.reintentando = false
                 end
-                iniciar(ctx, false)
+                iniciar(ctx, intentos - 1)
             end)
             return
         end
@@ -834,10 +835,10 @@ function Herramienta.abrir(ctx)
     -- arrancamos derecho: evita pasar por el camino de corrutinas del
     -- network manager cuando no hace falta.
     if NetworkMgr:isOnline() then
-        iniciar(ctx, true)
+        iniciar(ctx, 3)
     else
         NetworkMgr:runWhenOnline(function()
-            iniciar(ctx, true)
+            iniciar(ctx, 3)
         end)
     end
 end

@@ -87,7 +87,15 @@ local function socketVivo(objeto)
         return false
     end
     local ok, descriptor = pcall(objeto.server.getfd, objeto.server)
-    return ok and type(descriptor) == "number" and descriptor >= 0
+    if not ok then
+        --[[--
+        Sin `getfd` no hay forma de saber si el socket sigue abierto. Ante la
+        duda, se da por vivo: cerrarlo y volver a pedir el puerto es justamente
+        lo que falla con "address already in use".
+        --]]
+        return true
+    end
+    return type(descriptor) == "number" and descriptor >= 0
 end
 
 function Servidor:iniciar()
@@ -109,7 +117,8 @@ function Servidor:iniciar()
 
     Solo se crea uno nuevo si el anterior está cerrado o no existe.
     --]]
-    if not socketVivo(self.socket) then
+    local reutilizado = socketVivo(self.socket)
+    if not reutilizado then
         self:_cerrarSocket()
         self.socket = SimpleTCPServer:new{
             host = "*",
@@ -121,10 +130,15 @@ function Servidor:iniciar()
 
         local arrancado, err = self.socket:start()
         if not arrancado then
+            logger.warn("Toolbox: no se pudo abrir el puerto " .. self.puerto ..
+                ": " .. tostring(err))
             self.socket = nil
             return false, err
         end
     end
+
+    logger.info("Toolbox: servidor " .. (reutilizado and "reutiliza el socket"
+        or "abre un socket nuevo"))
 
     self:_abrirFirewall()
 

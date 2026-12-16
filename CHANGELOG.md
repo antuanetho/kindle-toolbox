@@ -4,7 +4,7 @@ Todas las versiones notables de este proyecto. Formato basado en
 [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y
 [Versionado Semántico](https://semver.org/lang/es/).
 
-## [0.8.1] - 2026-12-15
+## [0.8.1] - 2026-12-16
 
 Arreglo del servidor al reabrir Flashcards.
 
@@ -13,7 +13,8 @@ mostrar *"no se pudo iniciar el servidor… address already in use"*. El servido
 cerraba el socket al detenerse y, en el Kindle, el puerto seguía tomado un
 instante. Ahora el socket se **conserva y se reutiliza** entre detener y
 reabrir; solo se vuelve a pedir el puerto si el anterior ya no existe. Además,
-si el primer intento falla, se reintenta una vez a los 2 segundos.
+si el primer intento falla, se reintenta hasta tres veces, con 2 segundos entre
+intento e intento.
 
 ### Corregido
 
